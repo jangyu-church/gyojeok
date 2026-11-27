@@ -388,6 +388,7 @@
     const out = [];
     S.members.forEach(m => {
       if (INACTIVE.includes(m.status) || !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '')) return;
+      if (Number(m.birth.slice(0, 4)) >= t0.getFullYear() - 1 && age(m.birth) < 1) return;   // 임시로 들어간 날짜로 보임
       const [, mm, dd] = m.birth.split('-').map(Number);
       let d = new Date(t0.getFullYear(), mm - 1, dd);
       if (d < t0) d = new Date(t0.getFullYear() + 1, mm - 1, dd);
@@ -464,8 +465,12 @@
         : `<div class="notice" style="margin:0">메모장을 쓰려면 구글 Apps Script 코드를 새 버전으로 바꿔 주세요. (README ‘서버 코드 바꾸기’ 참고)</div>`}
       </div>
 
-      <h2 class="sec" id="sec-bday">${icon('users')} 이번 주 생일 <span class="count">${bdays.length}명</span></h2>
-      <div class="card bday-list">
+      <button class="sec-toggle" id="sec-bday" data-bdtoggle aria-expanded="${S.bdayOpen ? 'true' : 'false'}">
+        ${icon('users')}<span class="st-t">이번 주 생일</span><span class="count">${bdays.length}명</span>
+        ${bdays.some(b => b.diff === 0) ? '<span class="badge red">오늘 있음</span>' : ''}
+        <span class="grow"></span><span class="st-more">${S.bdayOpen ? '접기' : '펼치기'}</span>${icon('right')}
+      </button>
+      <div class="card bday-list" ${S.bdayOpen ? '' : 'hidden'}>
         ${bdays.length ? bdays.map(b => `<button class="bday" data-mid="${esc(b.m.id)}">
           <span class="bd-day ${b.diff === 0 ? 'today' : ''}">${b.diff === 0 ? '오늘' : `${b.d.getMonth() + 1}/${b.d.getDate()}`}<small>${b.diff === 0 ? '' : DOW[b.d.getDay()]}</small></span>
           <span class="bd-name">${esc(b.m.name)} <span class="muted">${esc(b.m.office || '')}</span></span>
@@ -494,7 +499,12 @@
     hq.addEventListener('input', () => { S.homeQ = hq.value; drawSearch(); });
     drawSearch();
 
+    $('[data-bdtoggle]', v).addEventListener('click', () => {
+      S.bdayOpen = !S.bdayOpen;
+      const y = window.scrollY; renderView(); window.scrollTo(0, y);
+    });
     $$('[data-go]', v).forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.go === 'bday' && !S.bdayOpen) { S.bdayOpen = true; renderView(); v = $('#view'); }
       const el = $('#sec-' + b.dataset.go, v);
       if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
     }));

@@ -466,3 +466,14 @@ h2.sec .ttl, h2.sec .count { white-space: nowrap; }
 #appviewBar .avb-in { max-width: 920px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-weight: 700; font-size: .92rem; }
 #appviewBar span { flex: 1; min-width: 0; }
 #appviewBar button { flex: none; border: 0; border-radius: 10px; background: #3c1e1e; color: #fee500; font-weight: 800; padding: 10px 14px; cursor: pointer; white-space: nowrap; }
+
+/* 접었다 펴는 제목 (이번 주 생일) */
+.sec-toggle { width: 100%; margin: 26px 0 10px; padding: 14px 16px; border: 0; border-radius: var(--radius); background: #fff; box-shadow: var(--shadow);
+  display: flex; align-items: center; gap: 8px; font-size: 1.1rem; font-weight: 800; color: var(--ink); cursor: pointer; text-align: left; }
+.sec-toggle .st-t { white-space: nowrap; }
+.sec-toggle .count { color: var(--ink-3); font-weight: 600; font-size: .95rem; white-space: nowrap; }
+.sec-toggle .grow { flex: 1; }
+.sec-toggle .st-more { color: var(--primary); font-size: .9rem; font-weight: 700; white-space: nowrap; }
+.sec-toggle svg.i:last-child { color: var(--primary); transform: rotate(90deg); }
+.sec-toggle[aria-expanded="true"] svg.i:last-child { transform: rotate(-90deg); }
+.sec-toggle + .bday-list { margin-top: -4px; }
