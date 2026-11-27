@@ -1779,6 +1779,7 @@
         <div>화면에 보이는 교인은 모두 <b>가상 데이터</b>이며, 이 기기 안에만 저장됩니다. 실제로 쓰시려면 README 안내대로 구글 시트를 연결하고 <b>config.js</b>에 주소를 넣어 주세요.</div>
         <button class="btn" data-reset>${icon('refresh')} 데모 데이터 처음으로</button>
       </div>` : ''}
+      ${installCard()}
       <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 교인 명단 가져오기</div>
         <div>디모데 등에서 내려받은 엑셀 명단을 한 번에 등록합니다. 같은 가족은 자동으로 한 세대로 묶습니다.</div>
@@ -1826,6 +1827,7 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    bindInstallCard(v);
     $('[data-reset]', v)?.addEventListener('click', async () => {
       if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
       Demo.reset();
@@ -1834,6 +1836,56 @@
     });
     $('[data-reload]', v).addEventListener('click', async () => { await load(); toast('최신 데이터로 불러왔습니다'); });
     $('[data-logout]', v)?.addEventListener('click', () => { if (confirm('로그아웃할까요?')) logout(); });
+  }
+
+  /* ====================== 홈 화면에 추가 (앱처럼 쓰기) ====================== */
+  const UA = navigator.userAgent || '';
+  const IN_KAKAO = /KAKAOTALK/i.test(UA);
+  const IN_APPVIEW = IN_KAKAO || /NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(UA);
+  const IS_IOS = /iPhone|iPad|iPod/i.test(UA);
+  const IS_SAMSUNG = /SamsungBrowser/i.test(UA);
+  const STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  let installPrompt = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (S.view === 'settings') renderView(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; toast('홈 화면에 설치했습니다'); });
+
+  function openExternal() {
+    const url = location.href;
+    if (IN_KAKAO) { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
+    if (/Android/i.test(UA)) { location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end'; return; }
+    toast('오른쪽 아래 메뉴에서 ‘Safari로 열기’를 눌러 주세요');
+  }
+  function showAppViewBar() {
+    if (!IN_APPVIEW || $('#appviewBar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'appviewBar';
+    bar.innerHTML = `<div class="avb-in"><span>${IN_KAKAO ? '카카오톡' : '앱'} 안에서는 ‘홈 화면에 추가’가 안 됩니다.</span><button type="button">${IS_IOS ? 'Safari로' : '크롬으로'} 열기</button></div>`;
+    $('button', bar).addEventListener('click', openExternal);
+    document.body.prepend(bar);
+  }
+  function installCard() {
+    if (STANDALONE) return `<div class="card fieldset" style="margin-bottom:16px"><div class="legend">${icon('check')} 앱으로 설치되어 있습니다</div><div class="tip">홈 화면의 ‘교적부’ 아이콘으로 여시면 됩니다.</div></div>`;
+    const how = IN_APPVIEW
+      ? `지금은 ${IN_KAKAO ? '카카오톡' : '다른 앱'} 안에서 열려 있어 설치할 수 없습니다. 아래 버튼으로 ${IS_IOS ? 'Safari' : '크롬'}에서 연 뒤 다시 와 주세요.`
+      : IS_IOS ? 'Safari 아래쪽 <b>공유 버튼(□↑)</b> → <b>홈 화면에 추가</b> → <b>추가</b>'
+      : IS_SAMSUNG ? '아래쪽 <b>≡ 메뉴</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b>'
+      : '오른쪽 위 <b>⋮ 메뉴</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>) → <b>설치</b>';
+    return `<div class="card fieldset" style="margin-bottom:16px">
+      <div class="legend">${icon('home')} 휴대폰 홈 화면에 추가</div>
+      <div>${how}</div>
+      ${IN_APPVIEW ? `<button class="btn primary block" data-external>${IS_IOS ? 'Safari로' : '크롬으로'} 열기</button>`
+        : installPrompt ? `<button class="btn primary block" data-install>${icon('plus')} 앱으로 설치하기</button>` : ''}
+      <div class="tip">설치하면 주소창 없이 앱처럼 열리고, 아이콘 이름은 ‘교적부’입니다.</div>
+    </div>`;
+  }
+  function bindInstallCard(v) {
+    $('[data-external]', v)?.addEventListener('click', openExternal);
+    $('[data-install]', v)?.addEventListener('click', async () => {
+      if (!installPrompt) return;
+      installPrompt.prompt();
+      try { await installPrompt.userChoice; } catch (e) { /* 무시 */ }
+      installPrompt = null; renderView();
+    });
   }
 
   /* ====================== 로그인 · 시작 ====================== */
@@ -1890,6 +1942,7 @@
   }
 
   function start() {
+    showAppViewBar();
     if (DEMO || S.token) load(); else showLogin();
   }
   start();
