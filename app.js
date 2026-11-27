@@ -362,7 +362,7 @@
     const f = S.filter;
     const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
     v.innerHTML = `
-      <div class="search">${icon('search')}<input id="q" type="search" placeholder="이름 · 전화 · 주소 · 초성(ㄱㅇㅎ)" value="${esc(f.q)}" autocomplete="off"></div>
+      <div class="search">${icon('search')}<input id="q" type="search" placeholder="이름·전화·초성 검색" value="${esc(f.q)}" autocomplete="off"></div>
       <div class="filters">
         <select data-f="district" class="${f.district ? 'set' : ''}">${opt(list('districts'), f.district, '구역 전체')}</select>
         <select data-f="group" class="${f.group ? 'set' : ''}">${opt(list('groups'), f.group, '목장 전체')}</select>

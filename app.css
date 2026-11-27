@@ -351,3 +351,16 @@ h2.sec .grow { flex: 1; }
 .field { min-width: 0; }
 .input, .field select { min-width: 0; max-width: 100%; }
 input[type=date].input, input[type=time].input { -webkit-appearance: none; appearance: none; display: block; }
+
+/* 목록 틀이 긴 글줄 때문에 화면보다 넓어지지 않도록 (좁은 폰·큰 글씨 대응) */
+.mlist, .vlist, .timeline, .family, .stops, .form, .fieldset, .pick-list { grid-template-columns: minmax(0, 1fr); }
+.mcard, .vcard, .titem, .stop, .fam-item, .card { min-width: 0; max-width: 100%; }
+.mcard .name { min-width: 0; }
+.search input { text-overflow: ellipsis; }
+@media (max-width: 400px) {
+  main { padding: 14px 12px; }
+  .mcard { gap: 10px; padding: 12px; }
+  .avatar { width: 46px; height: 46px; font-size: 1.1rem; }
+  .callbtn { width: 50px; height: 50px; }
+}
+.mcard .sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
