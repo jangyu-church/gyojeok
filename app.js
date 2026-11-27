@@ -1231,6 +1231,95 @@
     return window.XLSX ? Promise.resolve() : loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
   }
 
+  /* ---- 디모데 '교인정보 카드' 형식 (한 사람당 여러 줄의 이름표·값 묶음) ---- */
+  const CARD_LABELS = new Set(['이름직분', '이름', '배우자', '신앙세대주', '세대주', '생년월일나이', '생년월일', '교인구분', '등록일', '연락처',
+    '인도자', '이메일', '목장', '목자', '교회학교', '교사', '청년', '선교회', '주소', '최종수정일', '최종심방일', '특이사항', '사항', '구역', '직분', '성별']);
+  const isCardLabel = c => CARD_LABELS.has(normH(c));
+  // 도로명 주소와 상세주소 나누기: '…월산로 103 ○○아파트 1103-802' → ['…월산로 103', '○○아파트 1103-802']
+  const splitAddr = a => {
+    const t = String(a || '').replace(/\s+/g, ' ').trim();
+    const m = t.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?:[\s,]+(.+))?$/);
+    return m ? [m[1].trim(), (m[2] || '').trim()] : [t, ''];
+  };
+  function parseCards(grid) {
+    const starts = [];
+    grid.forEach((row, i) => { if (row.some(c => normH(c) === '이름직분')) starts.push(i); });
+    if (!starts.length) return null;
+    const out = [['디모데번호', '성명', '직분', '성별', '생년월일', '휴대폰', '집전화', '세대주', '관계', '등록일', '세례', '구역', '목장', '주소', '상세주소', '상태', '메모']];
+    starts.forEach((st, k) => {
+      const end = k + 1 < starts.length ? starts[k + 1] : grid.length;
+      const f = {};
+      let num = '';
+      for (let i = st; i < end; i++) {
+        const row = grid[i] || [];
+        if (!num && /^\d+$/.test(String(row[0] || '').trim())) num = String(row[0]).trim();
+        row.forEach((c, j) => {
+          const key = normH(c);
+          if (!CARD_LABELS.has(key) || f[key] !== undefined) return;
+          let v = '', col = -1;
+          for (let x = j + 1; x < row.length; x++) {
+            const t = String(row[x] || '').trim();
+            if (!t) continue;
+            if (isCardLabel(t)) break;
+            v = t; col = x; break;
+          }
+          // '○○○' 다음 줄에 '의 처' 처럼 이어지는 값
+          if (col >= 0 && grid[i + 1]) {
+            const nx = String(grid[i + 1][col] || '').trim();
+            if (/^의\s/.test(nx)) v += ' ' + nx;
+          }
+          f[key] = v.replace(/\s+/g, ' ').trim();
+        });
+      }
+      // 이름 (직분) 성별
+      const nm = (f['이름직분'] || f['이름'] || '').match(/^(.+?)\s*(?:\(([^)]*)\))?\s*(남|여)?$/);
+      if (!nm) return;
+      const name = nm[1].trim();
+      const offs = (nm[2] || '').trim().split(/\s+/).filter(Boolean);
+      const office = offs[0] || '';
+      const gender = nm[3] || f['성별'] || '';
+      // 생년월일 (음력)
+      const bRaw = f['생년월일나이'] || f['생년월일'] || '';
+      const birth = (bRaw.match(/\d{4}[-./]\d{1,2}[-./]\d{1,2}/) || [''])[0];
+      const lunar = /(^|\s)음/.test(bRaw.replace(birth, ''));
+      // 연락처: 휴대폰 / 집전화
+      const tels = (f['연락처'] || '').split(/[,/]/).map(x => x.trim()).filter(x => digits(x).length >= 7);
+      const phone = tels.find(x => /^01/.test(digits(x))) || '';
+      const home = tels.find(x => x !== phone) || '';
+      // 신앙세대주: '○○○ 의 처'
+      const hm = (f['신앙세대주'] || f['세대주'] || '').match(/^(\S+)\s*(?:의\s*(.+))?$/);
+      const head = hm ? hm[1] : '';
+      const relation = hm && hm[2] ? hm[2].trim() : '';
+      // 등록일 (세례)
+      const rRaw = f['등록일'] || '';
+      const regDate = (rRaw.match(/\d{4}[-./]\d{1,2}[-./]\d{1,2}/) || [''])[0];
+      const baptism = ((rRaw.match(/\(([^)]+)\)/) || [])[1] || '').trim();
+      // 목장 '1교구 > 충성'
+      const gp = (f['목장'] || f['구역'] || '').split('>').map(x => x.trim()).filter(Boolean);
+      const district = gp.length > 1 ? gp[0] : '';
+      const group = gp.length > 1 ? gp[gp.length - 1] : (gp[0] || '');
+      const [address, addressDetail] = splitAddr(f['주소']);
+      const kind = f['교인구분'] || '';
+      const status = /별세|소천/.test(kind) ? '별세' : /전출|이명/.test(kind) ? '전출' : /새가족|등록/.test(kind) ? '새가족' : /장기결석/.test(kind) ? '장기결석' : '재적';
+      const memo = [
+        offs.length > 1 ? '직분: ' + offs.slice(1).join(' ') : '',
+        lunar ? '음력 생일' : '',
+        kind ? '교인구분: ' + kind : '',
+        f['배우자'] ? '배우자: ' + f['배우자'] : '',
+        f['인도자'] ? '인도자: ' + f['인도자'] : '',
+        f['이메일'] ? '이메일: ' + f['이메일'] : '',
+        f['선교회'] ? '선교회: ' + f['선교회'] : '',
+        f['교회학교'] ? '교회학교: ' + f['교회학교'] : '',
+        f['청년'] ? '청년: ' + f['청년'] : '',
+        f['최종심방일'] ? '최종심방일: ' + f['최종심방일'] : '',
+        f['특이사항'] || f['사항'] ? '특이사항: ' + (f['특이사항'] || f['사항']) : '',
+        num ? '디모데 번호: ' + num : ''
+      ].filter(Boolean).join(' / ');
+      out.push([num, name, office, gender, birth, phone, home, head, relation, regDate, baptism, district, group, address, addressDetail, status, memo]);
+    });
+    return out.length > 1 ? out : null;
+  }
+
   // 디모데 등 국내 프로그램의 .xls 는 실제로 한글(EUC-KR) 웹 표인 경우가 많아 인코딩을 판별해 읽는다
   async function readWorkbook(file) {
     const buf = await file.arrayBuffer();
@@ -1246,11 +1335,11 @@
       try { text = new TextDecoder('euc-kr').decode(bytes); } catch (e) { /* 그대로 */ }
     }
     text = text.replace(/^\uFEFF/, '');
-    return window.XLSX.read(text, { type: 'string', cellDates: true, raw: false });
+    return window.XLSX.read(text, { type: 'string', raw: true });  // 글자를 날짜로 멋대로 바꾸지 않게
   }
 
   function openImport() {
-    let rows = null, hdr = -1, map = {}, plan = null;
+    let rows = null, hdr = -1, map = {}, plan = null, cardMode = false;
     openSheet({
       title: '엑셀로 교인 가져오기',
       body: `
@@ -1284,6 +1373,7 @@
           step2.innerHTML = `
             <div class="card fieldset" style="margin-top:16px">
               <div class="legend">② 칸 맞추기</div>
+              ${cardMode ? `<div class="notice" style="margin:0;background:var(--accent-2);color:var(--accent)">디모데 ‘교인정보 카드’ 형식을 알아봤습니다. 카드 ${rows.length - 1}장을 명단으로 풀었습니다.</div>` : ''}
               <div class="tip">엑셀의 어느 칸이 무엇인지 자동으로 맞췄습니다. 틀린 곳만 고쳐 주세요. <a href="#" data-repick style="color:var(--primary);font-weight:700">칸 제목 줄 다시 고르기</a></div>
               <div class="grid2">
                 ${IMPORT_FIELDS.map(([k, label, req]) => `<div class="field"><label>${label}${req ? ' <span class="req">*</span>' : ''}</label><select data-map="${k}">${opts(map[k] ?? -1)}</select></div>`).join('')}
@@ -1367,10 +1457,13 @@
             const wb = await readWorkbook(f);
             // 머리글을 찾을 수 있는 첫 시트 사용
             let found = false, firstRows = null;
+            cardMode = false;
             for (const name of wb.SheetNames) {
               const r = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' })
                 .map(row => row.map(c => String(c ?? '').replace(/\s+/g, ' ').trim()));
               if (!firstRows && r.some(row => row.some(Boolean))) firstRows = r;
+              const cards = parseCards(r);
+              if (cards) { rows = cards; hdr = 0; cardMode = true; found = true; break; }
               const h = findHeaderRow(r);
               if (h >= 0) { rows = r; hdr = h; found = true; break; }
             }
