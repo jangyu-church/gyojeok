@@ -1156,9 +1156,11 @@
 
   function findHeaderRow(rows) {
     const aliases = new Set(IMPORT_FIELDS.flatMap(f => f[3].map(normH)));
-    let best = -1, bestN = 1;
-    rows.slice(0, 15).forEach((r, i) => {
-      const n = r.filter(c => aliases.has(normH(c))).length;
+    const al = [...aliases].filter(a => a.length >= 2);
+    let best = -1, bestN = 1.5;
+    rows.slice(0, 30).forEach((r, i) => {
+      let n = 0;
+      r.forEach(c => { const h = normH(c); if (!h || h.length > 20) return; if (aliases.has(h)) n += 1; else if (al.some(a => h.includes(a))) n += 0.5; });
       if (n > bestN) { best = i; bestN = n; }
     });
     return best;
@@ -1229,6 +1231,24 @@
     return window.XLSX ? Promise.resolve() : loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
   }
 
+  // 디모데 등 국내 프로그램의 .xls 는 실제로 한글(EUC-KR) 웹 표인 경우가 많아 인코딩을 판별해 읽는다
+  async function readWorkbook(file) {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const isZip = bytes[0] === 0x50 && bytes[1] === 0x4B;                 // xlsx
+    const isOle = bytes[0] === 0xD0 && bytes[1] === 0xCF;                 // 진짜 옛날 xls
+    if (isZip || isOle) return window.XLSX.read(buf, { type: 'array', cellDates: true, codepage: 949 });
+    // 글자 파일(HTML 표, CSV, 탭 구분): 인코딩 판별
+    const head = new TextDecoder('latin1').decode(bytes.slice(0, 4096));
+    let text = new TextDecoder('utf-8').decode(bytes);
+    const broken = (text.match(/\uFFFD/g) || []).length > 2;
+    if (/charset\s*=\s*["']?(euc-kr|ks_c_5601|cp949|x-windows-949)/i.test(head) || broken) {
+      try { text = new TextDecoder('euc-kr').decode(bytes); } catch (e) { /* 그대로 */ }
+    }
+    text = text.replace(/^\uFEFF/, '');
+    return window.XLSX.read(text, { type: 'string', cellDates: true, raw: false });
+  }
+
   function openImport() {
     let rows = null, hdr = -1, map = {}, plan = null;
     openSheet({
@@ -1244,15 +1264,27 @@
         <div data-step2></div>`,
       onMount: el => {
         const step2 = $('[data-step2]', el);
+        const pickHeader = () => {
+          const cand = rows.map((r, i) => ({ r, i })).filter(x => x.r.some(Boolean)).slice(0, 15);
+          step2.innerHTML = `
+            <div class="card fieldset" style="margin-top:16px">
+              <div class="legend">칸 제목 줄을 골라 주세요</div>
+              <div class="tip">‘이름’, ‘전화’처럼 <b>칸 제목이 적힌 줄</b>을 누르세요. (파일 앞부분 ${cand.length}줄)</div>
+              <div class="pick-list">${cand.map(x => `<button type="button" data-row="${x.i}"><b>${x.i + 1}줄</b><span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.r.filter(Boolean).slice(0, 8).join(' | '))}</span></button>`).join('')}</div>
+            </div>`;
+          $$('[data-row]', step2).forEach(bt => bt.addEventListener('click', () => { hdr = Number(bt.dataset.row); map = guessMap(rows[hdr]); render(); }));
+        };
         const render = () => {
           plan = buildImport(rows, hdr, map);
           const headers = rows[hdr].map(h => String(h).trim());
-          const opts = cur => `<option value="-1">(없음)</option>` + headers.map((h, i) => h ? `<option value="${i}" ${cur === i ? 'selected' : ''}>${esc(h)}</option>` : '').join('');
+          const colName = i => { let n = i + 1, t = ''; while (n) { t = String.fromCharCode(65 + (n - 1) % 26) + t; n = Math.floor((n - 1) / 26); } return t; };
+          const sampleOf = i => { const r = rows.slice(hdr + 1).find(x => String(x[i] ?? '').trim()); return r ? ' · 예: ' + String(r[i]).slice(0, 12) : ''; };
+          const opts = cur => `<option value="-1">(없음)</option>` + headers.map((h, i) => `<option value="${i}" ${cur === i ? 'selected' : ''}>${esc(h || colName(i) + '열')}${esc(h ? '' : sampleOf(i))}</option>`).join('');
           const sample = plan.households.slice(0, 6);
           step2.innerHTML = `
             <div class="card fieldset" style="margin-top:16px">
               <div class="legend">② 칸 맞추기</div>
-              <div class="tip">엑셀의 어느 칸이 무엇인지 자동으로 맞췄습니다. 틀린 곳만 고쳐 주세요.</div>
+              <div class="tip">엑셀의 어느 칸이 무엇인지 자동으로 맞췄습니다. 틀린 곳만 고쳐 주세요. <a href="#" data-repick style="color:var(--primary);font-weight:700">칸 제목 줄 다시 고르기</a></div>
               <div class="grid2">
                 ${IMPORT_FIELDS.map(([k, label, req]) => `<div class="field"><label>${label}${req ? ' <span class="req">*</span>' : ''}</label><select data-map="${k}">${opts(map[k] ?? -1)}</select></div>`).join('')}
               </div>
@@ -1267,13 +1299,14 @@
                 ${sample.map(g => `<div class="person" style="gap:4px">
                   <div style="font-weight:800">${esc(g.h.name)} <span class="muted" style="font-weight:600">${g.members.length}명</span></div>
                   <div class="tip">${esc([g.h.address, g.h.addressDetail].filter(Boolean).join(' ')) || '주소 없음'}</div>
-                  <div>${g.members.map(m => `<span style="white-space:nowrap">${esc(m.name)}<span class="muted">(${esc([m.relation, m.office].filter(Boolean).join('·'))})</span></span>`).join(', ')}</div>
+                  <div>${g.members.map(m => `<span style="white-space:nowrap">${esc(m.name)}${[m.relation, m.office].some(Boolean) ? `<span class="muted">(${esc([m.relation, m.office].filter(Boolean).join('·'))})</span>` : ''}</span>`).join(', ')}</div>
                 </div>`).join('')}
                 ${plan.households.length > sample.length ? `<div class="tip">… 외 ${plan.households.length - sample.length}세대</div>` : ''}
               </div>
             </div>
             <div class="form-actions"><button class="btn primary" data-go ${plan.count ? '' : 'disabled'}>${icon('check')} ${plan.count}명 가져오기</button></div>
             <div data-prog></div>`;
+          $('[data-repick]', step2).addEventListener('click', e => { e.preventDefault(); pickHeader(); });
           $$('[data-map]', step2).forEach(sel => sel.addEventListener('change', () => { map[sel.dataset.map] = Number(sel.value); render(); }));
           $('[data-go]', step2).addEventListener('click', () => runImport(step2));
         };
@@ -1331,15 +1364,20 @@
           busy(true);
           try {
             await loadXLSX();
-            const wb = window.XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+            const wb = await readWorkbook(f);
             // 머리글을 찾을 수 있는 첫 시트 사용
-            let found = false;
+            let found = false, firstRows = null;
             for (const name of wb.SheetNames) {
-              const r = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' });
+              const r = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' })
+                .map(row => row.map(c => String(c ?? '').replace(/\s+/g, ' ').trim()));
+              if (!firstRows && r.some(row => row.some(Boolean))) firstRows = r;
               const h = findHeaderRow(r);
               if (h >= 0) { rows = r; hdr = h; found = true; break; }
             }
-            if (!found) { step2.innerHTML = `<div class="notice" style="margin-top:16px">이름·전화 같은 머리글 줄을 찾지 못했습니다. 엑셀 첫 부분에 ‘이름’, ‘휴대폰’ 같은 칸 제목이 있는지 확인해 주세요.</div>`; return; }
+            if (!found) {
+              if (!firstRows) { step2.innerHTML = `<div class="notice" style="margin-top:16px">파일 안에 내용이 없습니다. 디모데에서 다른 형식(xlsx 또는 csv)으로 다시 내려받아 보세요.</div>`; return; }
+              rows = firstRows; pickHeader(); return;
+            }
             map = guessMap(rows[hdr]);
             render();
           } catch (e) {
