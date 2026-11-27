@@ -1335,7 +1335,61 @@
       try { text = new TextDecoder('euc-kr').decode(bytes); } catch (e) { /* 그대로 */ }
     }
     text = text.replace(/^\uFEFF/, '');
+    // 웹페이지(HTML) 표: 디모데처럼 <html> 없이 <meta>로 시작하거나 표 안에 표가 겹친 경우도 직접 풀어 읽는다
+    if (/<table[\s>]/i.test(text)) {
+      const grids = htmlToGrids(text);
+      if (grids.length) return { grids };
+    }
     return window.XLSX.read(text, { type: 'string', raw: true });  // 글자를 날짜로 멋대로 바꾸지 않게
+  }
+
+  // 표 하나 → 2차원 글자 배열 (rowspan·colspan 반영, 줄바꿈 <br> 유지)
+  function cellText(td) {
+    const c = td.cloneNode(true);
+    c.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+    c.querySelectorAll('script,style').forEach(x => x.remove());
+    return c.textContent.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  }
+  function tableToGrid(tbl) {
+    const grid = [];
+    Array.from(tbl.rows).forEach((tr, r) => {
+      grid[r] = grid[r] || [];
+      let c = 0;
+      Array.from(tr.cells).forEach(td => {
+        while (grid[r][c] !== undefined) c++;
+        const rs = Math.max(1, Number(td.getAttribute('rowspan')) || 1), cs = Math.max(1, Number(td.getAttribute('colspan')) || 1);
+        const text = cellText(td);
+        for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) {
+          grid[r + i] = grid[r + i] || [];
+          grid[r + i][c + j] = i === 0 && j === 0 ? text : '';
+        }
+        c += cs;
+      });
+    });
+    return grid.map(row => Array.from(row || [], v => v ?? ''));
+  }
+  function ownCells(tbl) { return Array.from(tbl.rows).flatMap(tr => Array.from(tr.cells)); }
+  function htmlToGrids(text) {
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const tables = Array.from(doc.querySelectorAll('table'));
+    // ① 디모데 카드: 자기 칸에 '이름 (직분)'이 있는 표들을 이어 붙임 (바깥 표의 번호를 앞 칸에 붙임)
+    const cards = tables.filter(t => ownCells(t).some(td => normH(td.textContent) === '이름직분'));
+    if (cards.length) {
+      const grid = [];
+      cards.forEach(t => {
+        const outer = t.parentElement && t.parentElement.closest('tr');
+        let num = '';
+        if (outer && !t.contains(outer)) {
+          const el = outer.querySelector('[id$="lblNumber"]');
+          num = el ? el.textContent.trim() : (Array.from(outer.cells).map(td => td.textContent.trim()).find(x => /^\d+$/.test(x)) || '');
+        }
+        tableToGrid(t).forEach((row, i) => grid.push(num ? [i === 0 ? num : ''].concat(row) : row));
+      });
+      return [grid];
+    }
+    // ② 보통 명단표: 안에 표가 없는 표를 큰 것부터
+    return tables.filter(t => !t.querySelector('table')).map(tableToGrid)
+      .filter(g => g.length > 1).sort((a, b) => b.length - a.length);
   }
 
   function openImport() {
@@ -1455,12 +1509,12 @@
           try {
             await loadXLSX();
             const wb = await readWorkbook(f);
+            const grids = wb.grids || wb.SheetNames.map(name => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' }));
             // 머리글을 찾을 수 있는 첫 시트 사용
             let found = false, firstRows = null;
             cardMode = false;
-            for (const name of wb.SheetNames) {
-              const r = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' })
-                .map(row => row.map(c => String(c ?? '').replace(/\s+/g, ' ').trim()));
+            for (const g of grids) {
+              const r = g.map(row => Array.from(row, c => String(c ?? '').replace(/\s+/g, ' ').trim()));
               if (!firstRows && r.some(row => row.some(Boolean))) firstRows = r;
               const cards = parseCards(r);
               if (cards) { rows = cards; hdr = 0; cardMode = true; found = true; break; }
