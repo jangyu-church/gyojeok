@@ -120,10 +120,10 @@
     districts: '1구역,2구역,3구역',
     groups: '1목장,2목장,3목장',
     relations: '세대주,배우자,자녀,부모,형제자매,손자녀,기타',
-    statuses: '재적,새가족,장기결석,전출,별세',
+    statuses: '재적,새가족,장기결석,이탈,전출,별세',
     visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방'
   };
-  const INACTIVE = ['전출', '별세'];
+  const INACTIVE = ['이탈', '전출', '별세'];
 
   const S = {
     token: store.get('gj_token'),
@@ -678,10 +678,11 @@
       ul.innerHTML = `<li class="card members-hint">
           <div class="mh-row"><div><b>${act.length}</b><span>현재 교인</span></div><div><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></div><div><b>${cnt('새가족')}</b><span>새가족</span></div><div><b>${cnt('장기결석')}</b><span>장기결석</span></div></div>
           <div class="tip" style="text-align:center">이름·전화·초성으로 찾거나, 구역·목장·직분을 고르면 명단이 나옵니다.</div>
-          <button class="btn soft block" data-showall>${icon('users')} 전체 명단 보기</button>
+          <div class="btn-row"><button class="btn soft" data-showall>${icon('users')} 전체 명단</button><button class="btn" data-clean>${icon('sliders')} 교적 정리</button></div>
         </li>
         ${recent.length ? `<li><h2 class="sec" style="margin-top:18px">최근 등록</h2></li>${recent.map(memberCard).join('')}` : ''}`;
       $('[data-showall]', ul).addEventListener('click', () => { S.showAll = true; renderMemberList(); });
+      $('[data-clean]', ul).addEventListener('click', openCleanup);
       $$('.mcard', ul).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
       return;
     }
@@ -1635,6 +1636,127 @@
       .filter(g => g.length > 1).sort((a, b) => b.length - a.length);
   }
 
+  /* ====================== 교적 정리 (허수·이탈 교인 정리) ====================== */
+  function cleanRules() {
+    const y = new Date().getFullYear();
+    const byName = {};
+    S.members.forEach(m => { if (!INACTIVE.includes(m.status)) (byName[m.name] = byName[m.name] || []).push(m); });
+    return [
+      ['all', '전체', () => true],
+      ['nocontact', '연락처 없음', m => !digits(m.phone) && !digits(hh(m.householdId)?.homePhone)],
+      ['noaddr', '주소 없음', m => !(hh(m.householdId)?.address)],
+      ['nobirth', '생일 없음·이상', m => !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || (Number(m.birth.slice(0, 4)) >= y - 1 && age(m.birth) < 1)],
+      ['absent', '장기결석', m => m.status === '장기결석'],
+      ['dup', '같은 이름', m => (byName[m.name] || []).length > 1],
+      ['odd', '이름 확인', m => /관리자|테스트|test|admin|임시|[0-9]/i.test(m.name) || m.name.length < 2],
+      ['novisit', '심방 기록 없음', m => !S.visits.some(v => String(v.memberIds || '').split(',').includes(m.id))],
+      ['inactive', '정리된 교인', null]
+    ];
+  }
+
+  function openCleanup() {
+    let rule = 'nocontact', q = '';
+    const sel = new Set();
+    openSheet({
+      title: '교적 정리',
+      body: `
+        <div class="card fieldset" style="margin-bottom:12px">
+          <div class="tip" style="font-size:.95rem">연락이 끊긴 분, 떠난 분, 잘못 들어간 이름을 골라 <b>상태를 바꾸거나</b> 지웁니다.
+          상태를 ‘이탈·전출·별세’로 바꾸면 명단과 생일·검색에서 빠지고, 기록은 그대로 남아 언제든 되돌릴 수 있습니다.</div>
+        </div>
+        <div class="chips" data-chips></div>
+        <div class="search" style="margin:10px 0">${icon('search')}<input type="search" placeholder="이 목록에서 이름 찾기" data-q></div>
+        <div class="clean-head"><label class="check-line" style="min-height:44px"><input type="checkbox" data-all> 모두 선택</label><span class="grow"></span><span class="muted" data-count></span></div>
+        <div class="card clean-list" data-list></div>
+        <div style="height:120px"></div>
+        <div class="clean-bar" data-bar hidden>
+          <div class="cb-in">
+            <b data-selcount></b>
+            <select data-to></select>
+            <button class="btn primary sm" data-apply>바꾸기</button>
+            <button class="btn danger sm" data-del>${icon('trash')}</button>
+          </div>
+        </div>`,
+      onMount: el => {
+        const draw = () => {
+          const rules = cleanRules();
+          const active = S.members.filter(m => !INACTIVE.includes(m.status));
+          const inactive = S.members.filter(m => INACTIVE.includes(m.status));
+          $('[data-chips]', el).innerHTML = rules.map(([k, label, fn]) => {
+            const n = k === 'inactive' ? inactive.length : active.filter(fn).length;
+            return `<button class="chip ${rule === k ? 'on' : ''}" data-rule="${k}">${label} <b>${n}</b></button>`;
+          }).join('');
+          $$('[data-rule]', el).forEach(b => b.addEventListener('click', () => { rule = b.dataset.rule; sel.clear(); draw(); }));
+          const fn = (rules.find(r => r[0] === rule) || rules[0])[2];
+          const list = (rule === 'inactive' ? inactive : active.filter(fn))
+            .filter(m => !q || matchesQuery(m, q))
+            .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+          $('[data-count]', el).textContent = `${list.length}명`;
+          $('[data-list]', el).innerHTML = list.length ? list.map(m => {
+            const h = hh(m.householdId);
+            const info = [m.office, [m.district, m.group].filter(Boolean).join('·'), m.phone || (h && h.homePhone) || '연락처 없음'].filter(Boolean).join(' · ');
+            return `<label class="clean-row ${sel.has(m.id) ? 'sel' : ''}">
+              <input type="checkbox" data-id="${esc(m.id)}" ${sel.has(m.id) ? 'checked' : ''}>
+              <span class="cr-main"><b>${esc(m.name)}</b> ${m.status && m.status !== '재적' ? `<span class="badge ${INACTIVE.includes(m.status) ? 'gray' : 'orange'}">${esc(m.status)}</span>` : ''}
+                <span class="cr-sub">${esc(info)}${h && h.address ? '' : ' · 주소 없음'}</span></span>
+              <button type="button" class="btn sm" data-view="${esc(m.id)}">보기</button>
+            </label>`;
+          }).join('') : '<div class="muted" style="padding:18px">해당하는 분이 없습니다.</div>';
+          $$('[data-id]', el).forEach(cb => cb.addEventListener('change', () => {
+            cb.checked ? sel.add(cb.dataset.id) : sel.delete(cb.dataset.id);
+            cb.closest('.clean-row').classList.toggle('sel', cb.checked); bar();
+          }));
+          $$('[data-view]', el).forEach(b => b.addEventListener('click', e => { e.preventDefault(); openMember(b.dataset.view); }));
+          const all = $('[data-all]', el);
+          all.checked = list.length > 0 && list.every(m => sel.has(m.id));
+          all.onchange = () => { list.forEach(m => all.checked ? sel.add(m.id) : sel.delete(m.id)); draw(); };
+          // 바꿀 상태 목록
+          const sts = [...new Set(list_statuses())];
+          $('[data-to]', el).innerHTML = sts.map(s => `<option ${s === (rule === 'inactive' ? '재적' : '이탈') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+          bar();
+        };
+        const list_statuses = () => { const l = list('statuses'); ['재적', '이탈', '장기결석', '전출', '별세'].forEach(s => { if (!l.includes(s)) l.push(s); }); return l; };
+        const bar = () => {
+          $('[data-bar]', el).hidden = sel.size === 0;
+          $('[data-selcount]', el).textContent = `${sel.size}명`;
+        };
+        $('[data-q]', el).addEventListener('input', e => { q = e.target.value.trim(); draw(); });
+
+        $('[data-apply]', el).addEventListener('click', async () => {
+          const to = $('[data-to]', el).value;
+          const rows = [...sel].map(id => mem(id)).filter(Boolean).map(m => ({ ...m, status: to }));
+          if (!rows.length) return;
+          if (!confirm(`${rows.length}명의 상태를 ‘${to}’(으)로 바꿉니다. 계속할까요?`)) return;
+          await run(async () => {
+            for (let i = 0; i < rows.length; i += 80) await batch([{ op: 'upsert', table: 'members', rows: rows.slice(i, i + 80) }]);
+            if (!list('statuses').includes(to)) {
+              const saved = await API.call('saveSettings', { settings: { statuses: list('statuses').concat(to).join(',') } });
+              S.settings = { ...DEFAULT_SETTINGS, ...saved };
+            }
+          }, `${rows.length}명을 ‘${to}’(으)로 바꿨습니다`);
+          sel.clear(); draw();
+        });
+        $('[data-del]', el).addEventListener('click', async () => {
+          const ids = [...sel];
+          if (!ids.length) return;
+          const names = ids.slice(0, 5).map(id => mem(id)?.name).join(', ') + (ids.length > 5 ? ` 외 ${ids.length - 5}명` : '');
+          const ans = prompt(`${names}\n\n${ids.length}명을 교적에서 완전히 지웁니다. 되돌릴 수 없습니다.\n(떠난 분은 지우기보다 상태를 ‘이탈’로 바꾸시길 권합니다)\n\n정말 지우려면 ‘삭제’라고 적어 주세요.`);
+          if ((ans || '').trim() !== '삭제') { if (ans !== null) toast('‘삭제’라고 적어야 지워집니다'); return; }
+          const hids = [...new Set(ids.map(id => mem(id)?.householdId).filter(Boolean))];
+          const emptyH = hids.filter(hid => S.members.filter(m => m.householdId === hid).every(m => ids.includes(m.id)));
+          await run(async () => {
+            for (let i = 0; i < ids.length; i += 100) await batch([{ op: 'remove', table: 'members', ids: ids.slice(i, i + 100) }]);
+            if (emptyH.length) await batch([{ op: 'remove', table: 'households', ids: emptyH }]);
+          }, `${ids.length}명을 지웠습니다`);
+          sel.clear(); draw();
+        });
+        el.__redraw = draw;
+        draw();
+      },
+      refresh: e => { if (e.el.__redraw) e.el.__redraw(); }   // 다른 화면에서 고친 내용 반영
+    });
+  }
+
   function openImport() {
     let rows = null, hdr = -1, map = {}, plan = null, cardMode = false;
     openSheet({
@@ -1791,6 +1913,11 @@
       </div>` : ''}
       ${installCard()}
       <div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('sliders')} 교적 정리</div>
+        <div>연락처·주소가 없는 분, 오래 안 나오는 분, 잘못 들어간 이름을 골라 한꺼번에 ‘이탈’ 등으로 바꾸거나 지웁니다.</div>
+        <button class="btn soft block" data-clean>${icon('sliders')} 교적 정리 열기</button>
+      </div>
+      <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 교인 명단 가져오기</div>
         <div>디모데 등에서 내려받은 엑셀 명단을 한 번에 등록합니다. 같은 가족은 자동으로 한 세대로 묶습니다.</div>
         <button class="btn soft block" data-import>${icon('plus')} 엑셀로 가져오기</button>
@@ -1838,6 +1965,7 @@
     });
     $('[data-import]', v).addEventListener('click', openImport);
     bindInstallCard(v);
+    $('[data-clean]', v).addEventListener('click', openCleanup);
     $('[data-reset]', v)?.addEventListener('click', async () => {
       if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
       Demo.reset();

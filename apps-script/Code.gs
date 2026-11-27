@@ -60,7 +60,7 @@ const SETTINGS = [
   ['districts', '구역목록', '1구역,2구역,3구역'],
   ['groups', '목장목록', '1목장,2목장,3목장'],
   ['relations', '관계목록', '세대주,배우자,자녀,부모,형제자매,손자녀,기타'],
-  ['statuses', '상태목록', '재적,새가족,장기결석,전출,별세'],
+  ['statuses', '상태목록', '재적,새가족,장기결석,이탈,전출,별세'],
   ['visitTypes', '심방구분', '가정심방,대심방,병원심방,상담,전화심방,새가족심방']
 ];
 
@@ -394,7 +394,7 @@ function removeCalendarEvents_(ids) {
 
 function groups_() {
   const members = readTable_('members').filter(function (m) {
-    return m.status !== '전출' && m.status !== '별세';
+    return m.status !== '전출' && m.status !== '별세' && m.status !== '이탈';
   });
   const out = {};
   members.forEach(function (m) {
