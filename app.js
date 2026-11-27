@@ -106,7 +106,8 @@
     home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
     cross: '<line x1="12" y1="2" x2="12" y2="22"/><line x1="5" y1="8" x2="19" y2="8"/>',
-    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'
+    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'
   };
   const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -127,8 +128,8 @@
   const S = {
     token: store.get('gj_token'),
     settings: { ...DEFAULT_SETTINGS },
-    households: [], members: [], visits: [],
-    view: store.get('gj_view') || 'members',
+    households: [], members: [], visits: [], notes: [], notesOk: false,
+    view: 'home',
     filter: { q: '', district: '', group: '', office: '', status: 'active' },
     cal: null,
     mapDate: today(),
@@ -180,7 +181,7 @@
   }
 
   function merge(out) {
-    ['households', 'members', 'visits'].forEach(t => {
+    ['households', 'members', 'visits', 'notes'].forEach(t => {
       (out[t] || []).forEach(r => {
         const i = S[t].findIndex(x => x.id === r.id);
         if (i >= 0) S[t][i] = r; else S[t].push(r);
@@ -215,7 +216,8 @@
         case 'geocode': return null;
         case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
         case 'batch': {
-          const out = { households: [], members: [], visits: [] };
+          if (!db.notes) db.notes = [];
+          const out = { households: [], members: [], visits: [], notes: [] };
           (p.ops || []).forEach(op => {
             if (op.op === 'upsert') {
               op.rows.forEach(r => {
@@ -278,7 +280,12 @@
     ];
     return {
       settings: { ...DEFAULT_SETTINGS, churchName: CFG.CHURCH_NAME || '우리교회', churchAddress: '경남 김해시 장유 (데모 출발점)', churchLat: String(base[0]), churchLng: String(base[1]) },
-      households, members, visits
+      households, members, visits,
+      notes: [
+        { id: 'N1', date: d(0), kind: 'todo', text: '목요일까지 노회 서류 제출', done: '', pinned: '1' },
+        { id: 'N2', date: d(0), kind: 'memo', text: '주일 설교 예화 — 요한복음 15장 포도나무, 지난주 과수원 방문 이야기', done: '', pinned: '' },
+        { id: 'N3', date: d(-1), kind: 'pray', text: '오성실 장로님 무릎 수술 회복', done: '', pinned: '' }
+      ]
     };
   }
 
@@ -348,7 +355,7 @@
         </div></header>
         <main id="view"></main>
         <nav class="nav"><div class="nav-in">
-          ${[['members', 'users', '교인'], ['visits', 'cal', '심방'], ['map', 'map', '동선'], ['settings', 'sliders', '설정']]
+          ${[['home', 'home', '오늘'], ['members', 'users', '교인'], ['visits', 'cal', '심방'], ['map', 'map', '동선'], ['settings', 'sliders', '설정']]
             .map(([v, ic, label]) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${icon(ic)}<span>${label}</span></button>`).join('')}
         </div></nav>
       </div>`;
@@ -357,6 +364,7 @@
   }
   function go(view) {
     S.view = view;
+    S.showAll = false;
     store.set('gj_view', view);
     $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
     renderView();
@@ -365,8 +373,214 @@
   function renderView() {
     const v = $('#view');
     if (!v) return;
-    const fn = ({ members: viewMembers, visits: viewVisits, map: viewMap, settings: viewSettings })[S.view] || viewMembers;
+    const fn = ({ home: viewHome, members: viewMembers, visits: viewVisits, map: viewMap, settings: viewSettings })[S.view] || viewHome;
     fn(v);
+  }
+
+  /* ====================== 0. 오늘 (첫 화면) ====================== */
+  const NOTE_KINDS = [['memo', '메모'], ['todo', '할 일'], ['pray', '기도']];
+  const noteKindLabel = k => (NOTE_KINDS.find(x => x[0] === k) || NOTE_KINDS[0])[1];
+  const notesSupported = () => DEMO || S.notesOk;
+
+  // 앞으로 n일 안의 생일 (올해 기준 월·일)
+  function upcomingBirthdays(days = 7) {
+    const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+    const out = [];
+    S.members.forEach(m => {
+      if (INACTIVE.includes(m.status) || !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '')) return;
+      const [, mm, dd] = m.birth.split('-').map(Number);
+      let d = new Date(t0.getFullYear(), mm - 1, dd);
+      if (d < t0) d = new Date(t0.getFullYear() + 1, mm - 1, dd);
+      const diff = Math.round((d - t0) / 86400000);
+      if (diff < days) out.push({ m, d, diff, lunar: /음력/.test(m.memo || '') });
+    });
+    return out.sort((a, b) => a.diff - b.diff || a.m.name.localeCompare(b.m.name, 'ko'));
+  }
+
+  function noteItem(n) {
+    const todo = n.kind === 'todo';
+    return `<div class="note-item k-${esc(n.kind || 'memo')} ${n.done === '1' ? 'done' : ''}" data-note="${esc(n.id)}">
+      ${todo ? `<button class="chk" data-check="${esc(n.id)}" aria-label="완료 표시">${n.done === '1' ? icon('check') : ''}</button>` : `<span class="kind-dot">${esc(noteKindLabel(n.kind).slice(0, 1))}</span>`}
+      <div class="nt">${n.pinned === '1' ? '<span class="pin-mark">고정</span> ' : ''}${esc(n.text)}</div>
+      <span class="nd">${esc(fmtShort(n.date))}</span>
+    </div>`;
+  }
+  function sortedNotes(list) {
+    return list.slice().sort((a, b) =>
+      (b.pinned === '1') - (a.pinned === '1') ||
+      (a.done === '1') - (b.done === '1') ||
+      String(b.updated || b.date).localeCompare(String(a.updated || a.date)));
+  }
+  function bindNotes(root) {
+    $$('[data-check]', root).forEach(b => b.addEventListener('click', async e => {
+      e.stopPropagation();
+      const n = S.notes.find(x => x.id === b.dataset.check);
+      if (!n) return;
+      await run(() => batch([{ op: 'upsert', table: 'notes', rows: [{ ...n, done: n.done === '1' ? '' : '1' }] }]));
+    }));
+    $$('[data-note]', root).forEach(el => el.addEventListener('click', () => openNote(el.dataset.note)));
+  }
+
+  function viewHome(v) {
+    const t = today();
+    const now = new Date();
+    const todays = S.visits.filter(x => x.date === t && x.status !== '취소').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    const next = S.visits.filter(x => x.date > t && x.status === '예정').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const week = next.filter(x => (new Date(x.date + 'T00:00:00') - new Date(t + 'T00:00:00')) / 86400000 <= 7);
+    const bdays = upcomingBirthdays(7);
+    const notes = sortedNotes(S.notes);
+    const openTodos = S.notes.filter(n => n.kind === 'todo' && n.done !== '1').length;
+    const kind = S.noteKind || 'memo';
+    v.innerHTML = `
+      <div class="search home-search">${icon('search')}<input id="hq" type="search" placeholder="이름·전화로 교인 찾기" value="${esc(S.homeQ || '')}" autocomplete="off"></div>
+      <ul class="mlist" id="hres"></ul>
+      <div id="homeBody">
+      <div class="card today-hero">
+        <div class="th-date">${now.getMonth() + 1}월 ${now.getDate()}일</div>
+        <div class="th-dow">${DOW[now.getDay()]}요일</div>
+        <div class="th-stats">
+          <button data-go="today"><b>${todays.length}</b><span>오늘 심방</span></button>
+          <button data-go="todo"><b>${openTodos}</b><span>할 일</span></button>
+          <button data-go="bday"><b>${bdays.length}</b><span>이번 주 생일</span></button>
+        </div>
+      </div>
+
+      <h2 class="sec" id="sec-today">${icon('cal')} 오늘 심방<span class="grow"></span>
+        <button class="btn primary sm" data-newvisit>${icon('plus')} 심방 잡기</button></h2>
+      <div class="vlist">
+        ${todays.length ? todays.map(visitCard).join('') : `<div class="card empty slim"><b>오늘 잡힌 심방이 없습니다</b>${week.length ? `이번 주 예정 ${week.length}건` : ''}</div>`}
+      </div>
+
+      <h2 class="sec" id="sec-todo">${icon('edit')} 메모장<span class="grow"></span>
+        ${S.notes.length > 8 ? `<button class="btn soft sm" data-allnotes>전체 ${S.notes.length}개</button>` : ''}</h2>
+      <div class="card memo-box">
+        ${notesSupported() ? `
+        <div class="seg memo-kind">${NOTE_KINDS.map(([k, l]) => `<label><input type="radio" name="nk" value="${k}" ${kind === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+        <div class="memo-input">
+          <textarea id="memoText" rows="2" placeholder="${kind === 'todo' ? '할 일을 적으세요 (예: 목요일 노회 서류 제출)' : kind === 'pray' ? '기도제목을 적으세요' : '떠오른 생각, 설교 아이디어, 전할 말…'}"></textarea>
+          <button class="btn primary" data-addnote>${icon('plus')} 적기</button>
+        </div>
+        <div class="note-list">${notes.slice(0, 8).map(noteItem).join('') || '<div class="muted" style="padding:6px 2px">아직 메모가 없습니다.</div>'}</div>`
+        : `<div class="notice" style="margin:0">메모장을 쓰려면 구글 Apps Script 코드를 새 버전으로 바꿔 주세요. (README ‘서버 코드 바꾸기’ 참고)</div>`}
+      </div>
+
+      <h2 class="sec" id="sec-bday">${icon('users')} 이번 주 생일 <span class="count">${bdays.length}명</span></h2>
+      <div class="card bday-list">
+        ${bdays.length ? bdays.map(b => `<button class="bday" data-mid="${esc(b.m.id)}">
+          <span class="bd-day ${b.diff === 0 ? 'today' : ''}">${b.diff === 0 ? '오늘' : `${b.d.getMonth() + 1}/${b.d.getDate()}`}<small>${b.diff === 0 ? '' : DOW[b.d.getDay()]}</small></span>
+          <span class="bd-name">${esc(b.m.name)} <span class="muted">${esc(b.m.office || '')}</span></span>
+          ${b.lunar ? '<span class="badge orange">음력</span>' : `<span class="muted bd-age">${age(b.m.birth) + (b.diff === 0 ? 0 : 1)}세</span>`}
+        </button>`).join('') : '<div class="muted" style="padding:14px 16px">이번 주에는 생일이 없습니다.</div>'}
+      </div>
+
+      ${week.length ? `<h2 class="sec">${icon('clock')} 다가오는 심방 <span class="count">7일 안 ${week.length}건</span></h2>
+      <div class="card up-list">${week.map(x => `<button class="up" data-open="${esc(x.id)}">
+        <span class="up-d">${esc(fmtShort(x.date))}</span><span class="up-t">${esc(x.time || '')}</span>
+        <span class="up-n">${esc(x.title)}</span><span class="muted up-k">${esc(x.type)}</span></button>`).join('')}</div>` : ''}
+      <div style="height:8px"></div>
+      </div>`;
+
+    const hq = $('#hq', v), hres = $('#hres', v), body = $('#homeBody', v);
+    const drawSearch = () => {
+      const q = (S.homeQ || '').trim();
+      body.hidden = !!q;
+      if (!q) { hres.innerHTML = ''; return; }
+      const found = S.members.filter(m => !INACTIVE.includes(m.status) && matchesQuery(m, q)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+      hres.innerHTML = found.length
+        ? `<li class="muted" style="padding:0 4px;font-weight:600">${found.length}명 찾음</li>` + found.slice(0, 50).map(memberCard).join('') + (found.length > 50 ? `<li class="muted" style="padding:4px">… 더 있습니다. 검색어를 조금 더 적어 주세요.</li>` : '')
+        : `<li class="card empty slim"><b>찾는 분이 없습니다</b>이름 한 글자, 초성(ㄱㅇㅎ), 전화 끝 4자리로도 찾을 수 있습니다.</li>`;
+      $$('.mcard', hres).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
+    };
+    hq.addEventListener('input', () => { S.homeQ = hq.value; drawSearch(); });
+    drawSearch();
+
+    $$('[data-go]', v).forEach(b => b.addEventListener('click', () => {
+      const el = $('#sec-' + b.dataset.go, v);
+      if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 90, behavior: 'smooth' });
+    }));
+    $('[data-newvisit]', v).addEventListener('click', () => openVisitForm(null, { date: t }));
+    bindVisitCards(v);
+    $$('[data-mid]', v).forEach(b => b.addEventListener('click', () => openMember(b.dataset.mid)));
+    $('[data-allnotes]', v)?.addEventListener('click', openAllNotes);
+    $$('[name=nk]', v).forEach(r => r.addEventListener('change', () => {
+      S.noteKind = r.value;
+      const ta = $('#memoText', v);
+      ta.placeholder = r.value === 'todo' ? '할 일을 적으세요 (예: 목요일 노회 서류 제출)' : r.value === 'pray' ? '기도제목을 적으세요' : '떠오른 생각, 설교 아이디어, 전할 말…';
+      ta.focus();
+    }));
+    const add = $('[data-addnote]', v);
+    if (add) {
+      const ta = $('#memoText', v);
+      const save = async () => {
+        const text = ta.value.trim();
+        if (!text) { ta.focus(); return; }
+        const row = { id: uid('N'), date: today(), kind: S.noteKind || 'memo', text, done: '', pinned: '' };
+        await run(() => batch([{ op: 'upsert', table: 'notes', rows: [row] }]), '적었습니다');
+      };
+      add.addEventListener('click', save);
+      ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
+      bindNotes(v);
+    }
+  }
+
+  function openNote(id) {
+    const n = S.notes.find(x => x.id === id);
+    if (!n) return;
+    openSheet({
+      title: noteKindLabel(n.kind),
+      body: `<form class="form" id="noteForm">
+        <div class="card fieldset">
+          <div class="seg">${NOTE_KINDS.map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${n.kind === k || (!n.kind && k === 'memo') ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+          <div class="field"><label>내용</label><textarea name="text" style="min-height:200px">${esc(n.text)}</textarea></div>
+          <div class="grid2">
+            <label class="check-line"><input type="checkbox" name="pinned" ${n.pinned === '1' ? 'checked' : ''}> 위에 고정</label>
+            <label class="check-line"><input type="checkbox" name="done" ${n.done === '1' ? 'checked' : ''}> 완료</label>
+          </div>
+          <div class="tip">${esc(fmtDate(n.date))} 작성${n.updated ? ` · ${esc(n.updated)} 수정` : ''}</div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn danger" data-del>${icon('trash')} 삭제</button>
+          <button type="submit" class="btn primary">${icon('check')} 저장하기</button>
+        </div>
+      </form>`,
+      onMount: el => {
+        const f = $('#noteForm', el);
+        f.addEventListener('submit', async e => {
+          e.preventDefault();
+          const text = f.text.value.trim();
+          if (!text) { toast('내용을 적어 주세요.'); return; }
+          await run(() => batch([{ op: 'upsert', table: 'notes', rows: [{ ...n, text, kind: f.kind.value, pinned: f.pinned.checked ? '1' : '', done: f.done.checked ? '1' : '' }] }]), '저장했습니다');
+          closeSheet();
+        });
+        $('[data-del]', el).addEventListener('click', async () => {
+          if (!confirm('이 메모를 지울까요?')) return;
+          await run(() => batch([{ op: 'remove', table: 'notes', ids: [n.id] }]), '지웠습니다');
+          closeSheet();
+        });
+      }
+    });
+  }
+
+  function openAllNotes() {
+    let q = '', k = '';
+    openSheet({
+      title: '메모장 전체',
+      body: `<div class="search">${icon('search')}<input type="search" placeholder="메모 검색" data-q></div>
+        <div class="seg" style="margin-bottom:12px"><label><input type="radio" name="fk" value="" checked><span>전체</span></label>${NOTE_KINDS.map(([kk, l]) => `<label><input type="radio" name="fk" value="${kk}"><span>${l}</span></label>`).join('')}</div>
+        <div class="card memo-box"><div class="note-list" data-list></div></div>`,
+      refresh: e => draw(e.el),
+      onMount: el => {
+        $('[data-q]', el).addEventListener('input', ev => { q = ev.target.value.trim(); draw(el); });
+        $$('[name=fk]', el).forEach(r => r.addEventListener('change', () => { k = r.value; draw(el); }));
+        draw(el);
+      }
+    });
+    function draw(el) {
+      const list = sortedNotes(S.notes).filter(n => (!k || n.kind === k) && (!q || n.text.includes(q)));
+      const box = $('[data-list]', el);
+      box.innerHTML = list.map(noteItem).join('') || '<div class="muted" style="padding:8px">해당하는 메모가 없습니다.</div>';
+      bindNotes(box);
+    }
   }
 
   /* ====================== 1. 교인 명단 ====================== */
@@ -401,23 +615,26 @@
     renderMemberList();
   }
 
+  function matchesQuery(m, q) {
+    if (!q) return true;
+    const qd = digits(q);
+    const qs = q.replace(/\s/g, '');
+    if (isChoQuery(qs)) return chosung(m.name).includes(qs);
+    if (m.name.includes(qs)) return true;
+    if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
+    const h = hh(m.householdId);
+    return !!(h && (fullAddr(h).includes(q) || (qd.length >= 3 && digits(h.homePhone).includes(qd))));
+  }
   function filteredMembers() {
     const f = S.filter;
     const q = f.q.trim();
-    const qd = digits(q);
-    const cho = isChoQuery(q.replace(/\s/g, ''));
     return S.members.filter(m => {
       if (f.status === 'active' && INACTIVE.includes(m.status)) return false;
       if (f.status !== 'active' && f.status !== 'all' && m.status !== f.status) return false;
       if (f.district && m.district !== f.district) return false;
       if (f.group && m.group !== f.group) return false;
       if (f.office && m.office !== f.office) return false;
-      if (!q) return true;
-      if (cho) return chosung(m.name).includes(q.replace(/\s/g, ''));
-      if (m.name.includes(q)) return true;
-      if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
-      const h = hh(m.householdId);
-      return !!(h && fullAddr(h).includes(q));
+      return matchesQuery(m, q);
     }).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   }
 
@@ -442,6 +659,22 @@
     const rows = filteredMembers();
     const hhCount = new Set(rows.map(m => m.householdId)).size;
     $('#summary').textContent = `${rows.length}명 · ${hhCount}세대`;
+    const f = S.filter;
+    const searching = f.q.trim() || f.district || f.group || f.office || f.status !== 'active' || S.showAll;
+    if (S.members.length && !searching) {
+      const act = S.members.filter(m => !INACTIVE.includes(m.status));
+      const cnt = s => act.filter(m => m.status === s).length;
+      const recent = act.filter(m => m.regDate).sort((a, b) => b.regDate.localeCompare(a.regDate)).slice(0, 5);
+      ul.innerHTML = `<li class="card members-hint">
+          <div class="mh-row"><div><b>${act.length}</b><span>현재 교인</span></div><div><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></div><div><b>${cnt('새가족')}</b><span>새가족</span></div><div><b>${cnt('장기결석')}</b><span>장기결석</span></div></div>
+          <div class="tip" style="text-align:center">이름·전화·초성으로 찾거나, 구역·목장·직분을 고르면 명단이 나옵니다.</div>
+          <button class="btn soft block" data-showall>${icon('users')} 전체 명단 보기</button>
+        </li>
+        ${recent.length ? `<li><h2 class="sec" style="margin-top:18px">최근 등록</h2></li>${recent.map(memberCard).join('')}` : ''}`;
+      $('[data-showall]', ul).addEventListener('click', () => { S.showAll = true; renderMemberList(); });
+      $$('.mcard', ul).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
+      return;
+    }
     if (!S.members.length) {
       ul.innerHTML = `<li class="empty"><b>아직 등록된 교인이 없습니다</b>오른쪽 위 ‘가족 등록’으로 첫 가정을 입력해 보세요.</li>`;
       return;
@@ -1634,7 +1867,7 @@
     if (!silent && S.token) API.call('logout').catch(() => {});
     S.token = null;
     store.del('gj_token');
-    S.households = []; S.members = []; S.visits = [];
+    S.households = []; S.members = []; S.visits = []; S.notes = [];
     while (stack.length) popSheet();
     showLogin(silent ? '로그인 시간이 지났습니다. 다시 로그인해 주세요.' : '');
   }
@@ -1648,6 +1881,8 @@
       S.households = d.households || [];
       S.members = d.members || [];
       S.visits = d.visits || [];
+      S.notes = d.notes || [];
+      S.notesOk = Array.isArray(d.notes);
       renderShell();
     } catch (e) {
       if (S.token || DEMO) $('#root').innerHTML = `<div class="empty" style="padding-top:30vh"><b>데이터를 불러오지 못했습니다</b>${esc(e.message)}<br><br><button class="btn primary" onclick="location.reload()">다시 시도</button></div>`;

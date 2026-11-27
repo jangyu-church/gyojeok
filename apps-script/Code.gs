@@ -39,6 +39,13 @@ const TABLES = {
       ['place', '장소'], ['pastor', '담당'], ['status', '상태'], ['note', '기록'],
       ['prayer', '기도제목'], ['calEventId', '캘린더ID'], ['updated', '수정일시']
     ]
+  },
+  notes: {
+    sheet: '메모',
+    cols: [
+      ['id', '메모ID'], ['date', '날짜'], ['kind', '구분'], ['text', '내용'],
+      ['done', '완료'], ['pinned', '고정'], ['updated', '수정일시']
+    ]
   }
 };
 
@@ -172,8 +179,16 @@ function validGroupsKey_(key) {
 function sheetOf_(table) {
   const t = TABLES[table];
   if (!t) throw new Error('알 수 없는 표: ' + table);
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(t.sheet);
-  if (!sh) throw new Error("'" + t.sheet + "' 시트가 없습니다. setup 을 먼저 실행하세요.");
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(t.sheet);
+  if (!sh) {
+    // 새 버전에서 추가된 표(예: 메모)는 처음 쓸 때 자동으로 만든다
+    sh = ss.insertSheet(t.sheet);
+    const headers = t.cols.map(function (c) { return c[1]; });
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#e8eef7');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat('@');
+  }
   return sh;
 }
 
@@ -220,14 +235,15 @@ function bootstrap_() {
     settings: readSettings_(),
     households: readTable_('households'),
     members: readTable_('members'),
-    visits: readTable_('visits')
+    visits: readTable_('visits'),
+    notes: readTable_('notes')
   };
 }
 
 /* ---------------- 쓰기 ---------------- */
 
 function batch_(ops) {
-  const out = { households: [], members: [], visits: [] };
+  const out = { households: [], members: [], visits: [], notes: [] };
   ops.forEach(function (op) {
     if (op.op === 'upsert') {
       let rows = op.rows || [];
