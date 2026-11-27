@@ -7,6 +7,7 @@
 
   const CFG = window.GYOJEOK_CONFIG || {};
   const DEMO = !CFG.API_URL;
+  const KAKAO_KEY = (CFG.KAKAO_JS_KEY || '').trim();
 
   /* ====================== 유틸 ====================== */
   const $ = (s, el = document) => el.querySelector(s);
@@ -27,6 +28,12 @@
     const d = new Date(s + 'T00:00:00');
     if (isNaN(d)) return s;
     return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
+  };
+  const fmtDay = s => {
+    const d = new Date(s + 'T00:00:00');
+    if (isNaN(d)) return s || '';
+    const y = d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}년 `;
+    return `${y}${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
   };
   const fmtShort = s => {
     const d = new Date(s + 'T00:00:00');
@@ -492,7 +499,7 @@
         ${h && h.homePhone ? `<div class="row"><div class="k">집전화</div><div class="v"><a class="link" href="tel:${esc(digits(h.homePhone))}">${esc(fmtPhone(h.homePhone))}</a></div></div>` : ''}
         <div class="row"><div class="k">주소</div><div class="v">${addr ? `<a class="link" href="${esc(kakaoSearch(h.address))}" target="_blank" rel="noopener">${esc(addr)}</a><span class="hint">누르면 카카오맵이 열립니다</span>` : '<span class="muted">-</span>'}</div></div>
         <div class="row"><div class="k">생년월일</div><div class="v">${m.birth ? `${esc(m.birth)}${a !== '' ? ` <span class="muted">(만 ${a}세)</span>` : ''}` : '<span class="muted">-</span>'}</div></div>
-        <div class="row"><div class="k">구역 · 목장</div><div class="v">${esc([m.district, m.group].filter(Boolean).join(' · ')) || '<span class="muted">-</span>'}</div></div>
+        <div class="row"><div class="k">소그룹</div><div class="v">${esc([m.district, m.group].filter(Boolean).join(' · ')) || '<span class="muted">-</span>'}</div></div>
         <div class="row"><div class="k">등록일</div><div class="v">${esc(m.regDate) || '<span class="muted">-</span>'}</div></div>
         ${m.memo ? `<div class="row"><div class="k">메모</div><div class="v" style="white-space:pre-wrap">${esc(m.memo)}</div></div>` : ''}
       </div>
@@ -508,7 +515,7 @@
         </div>`).join('')}
       </div>
 
-      <h2 class="sec">${icon('cal')} 심방 · 상담 <span class="count">${vs.length}건</span><span class="grow"></span>
+      <h2 class="sec">${icon('cal')} 심방 <span class="count">${vs.length}건</span><span class="grow"></span>
         <button class="btn primary sm" data-newvisit>${icon('plus')} 심방 잡기</button></h2>
       <div class="timeline">
         ${vs.length ? vs.map(v => `<div class="card titem" data-vid="${esc(v.id)}">
@@ -628,7 +635,11 @@
             zip: form.zip.value,
             homePhone: form.homePhone.value.trim()
           };
-          if (household.address !== (hid ? hh(hid).address : '')) { household.lat = ''; household.lng = ''; }
+          if (household.address !== (hid ? hh(hid).address : '')) {
+            household.lat = ''; household.lng = '';
+            const g = household.address ? await kakaoGeocode(household.address) : null;
+            if (g) { household.lat = g.lat; household.lng = g.lng; }
+          }
           const headRow = rows.find(r => r.relation === '세대주') || rows[0];
           household.name = `${headRow.name} 가정`;
           const memberRows = rows.map(r => {
@@ -772,7 +783,7 @@
           ${cells.join('')}
         </div>
       </div>
-      <h2 class="sec">${esc(fmtDate(sel))} <span class="count">${dayList.length}건</span><span class="grow"></span>
+      <h2 class="sec"><span class="ttl">${esc(fmtDay(sel))}</span> <span class="count">${dayList.length}건</span><span class="grow"></span>
         ${sel !== today() ? `<button class="btn sm" data-today>오늘</button>` : ''}</h2>
       <div class="btn-row" style="margin-bottom:12px">
         <button class="btn primary" data-new>${icon('plus')} 심방 잡기</button>
@@ -940,6 +951,84 @@
     document.head.appendChild(css);
     return loadScript('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js');
   }
+  // 카카오 지도 SDK (config.js 의 KAKAO_JS_KEY 필요)
+  let kakaoReady = null;
+  function loadKakao() {
+    if (!KAKAO_KEY) return Promise.reject(new Error('no key'));
+    if (!kakaoReady) {
+      kakaoReady = loadScript(`https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(KAKAO_KEY)}&libraries=services&autoload=false`)
+        .then(() => new Promise((res, rej) => {
+          if (!window.kakao || !window.kakao.maps) { rej(new Error('kakao')); return; }
+          window.kakao.maps.load(res);
+        }))
+        .catch(e => { kakaoReady = null; throw e; });
+    }
+    return kakaoReady;
+  }
+  // 카카오 주소 검색으로 좌표 찾기 (도로명 주소에 가장 정확)
+  function kakaoGeocode(address) {
+    return loadKakao().then(() => new Promise(res => {
+      const g = new window.kakao.maps.services.Geocoder();
+      g.addressSearch(address, (r, st) => {
+        if (st === window.kakao.maps.services.Status.OK && r[0]) res({ lat: Number(r[0].y).toFixed(6), lng: Number(r[0].x).toFixed(6) });
+        else res(null);
+      });
+    })).catch(() => null);
+  }
+  // 좌표가 비어 있는 세대를 카카오로 채워서 시트에 저장
+  async function fillMissingCoords(households) {
+    if (!KAKAO_KEY) return false;
+    const need = households.filter(h => h && h.address && !h.lat);
+    if (!need.length) return false;
+    const rows = [];
+    for (const h of need) {
+      const g = await kakaoGeocode(h.address);
+      if (g) rows.push({ ...h, ...g });
+    }
+    if (!rows.length) return false;
+    try { await batch([{ op: 'upsert', table: 'households', rows }]); return true; } catch (e) { return false; }
+  }
+
+  function pinHtml(label, cls = '') { return `<div class="pin ${cls}"><b>${label}</b></div>`; }
+
+  function drawKakao(box, start, ordered) {
+    const K = window.kakao.maps;
+    box.innerHTML = '';
+    const center = start ? new K.LatLng(start.lat, start.lng) : (ordered[0] ? new K.LatLng(ordered[0].lat, ordered[0].lng) : new K.LatLng(35.19, 128.80));
+    const map = new K.Map(box, { center, level: 6 });
+    map.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
+    const bounds = new K.LatLngBounds();
+    const path = [];
+    const add = (lat, lng, html, onClick) => {
+      const pos = new K.LatLng(lat, lng);
+      const el = document.createElement('div');
+      el.className = 'pin-wrap';
+      el.innerHTML = html;
+      if (onClick) el.addEventListener('click', onClick);
+      new K.CustomOverlay({ position: pos, content: el, yAnchor: 1, map });
+      bounds.extend(pos); path.push(pos);
+    };
+    if (start) add(start.lat, start.lng, pinHtml('⛪', 'start'));
+    ordered.forEach((s, i) => add(s.lat, s.lng, pinHtml(i + 1), () => openVisitForm(s.v.id)));
+    if (path.length > 1) new K.Polyline({ map, path, strokeWeight: 4, strokeColor: '#24477a', strokeOpacity: 0.75, strokeStyle: 'shortdash' });
+    if (path.length > 1) map.setBounds(bounds, 50, 40, 50, 40);
+    else if (path.length === 1) map.setCenter(path[0]);
+  }
+
+  function drawLeaflet(box, start, ordered) {
+    const L = window.L;
+    if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+    leafletMap = L.map(box, { zoomControl: true, attributionControl: true });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(leafletMap);
+    const pts = [];
+    const mk = (lat, lng, html) => L.marker([lat, lng], { icon: L.divIcon({ className: '', html, iconSize: [38, 38], iconAnchor: [19, 38] }) }).addTo(leafletMap);
+    if (start) { mk(start.lat, start.lng, pinHtml('⛪', 'start')); pts.push([start.lat, start.lng]); }
+    ordered.forEach((s, i) => { mk(s.lat, s.lng, pinHtml(i + 1)).on('click', () => openVisitForm(s.v.id)); pts.push([s.lat, s.lng]); });
+    if (pts.length > 1) L.polyline(pts, { color: '#24477a', weight: 4, opacity: .7, dashArray: '8 8' }).addTo(leafletMap);
+    if (pts.length) leafletMap.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+    else leafletMap.setView([35.19, 128.80], 12);
+  }
+
   const distKm = (a, b) => {
     const R = 6371, toR = x => x * Math.PI / 180;
     const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
@@ -986,7 +1075,7 @@
         <label><input type="radio" name="ord" value="time" ${S.mapOrder === 'time' ? 'checked' : ''}><span>약속 시간 순</span></label>
       </div>
       <div id="map"></div>
-      <h2 class="sec">${esc(fmtDate(S.mapDate))} <span class="count">${dayVisits.length}곳${ordered.length ? ` · 직선거리 약 ${total.toFixed(1)}km` : ''}</span></h2>
+      <h2 class="sec"><span class="ttl">${esc(fmtDay(S.mapDate))}</span> <span class="count">${dayVisits.length}곳${ordered.length ? ` · 약 ${total.toFixed(1)}km` : ''}</span></h2>
       <div class="stops">
         ${start ? `<div class="card stop"><div class="num start">${icon('cross')}</div><div class="body"><div class="t">출발 · ${esc(S.settings.churchName)}</div><div class="a">${esc(S.settings.churchAddress)}</div></div></div>` : ''}
         ${ordered.map((s, i) => `<div class="card stop">
@@ -994,14 +1083,15 @@
           <div class="body" data-open="${esc(s.v.id)}" style="cursor:pointer">
             <div class="t">${esc(s.v.title)} ${s.v.time ? `<span class="muted" style="font-weight:600">${esc(s.v.time)}</span>` : ''}</div>
             <div class="a">${esc(fullAddr(s.h))}</div>
-            ${legs[i] ? `<div class="km">앞 장소에서 약 ${legs[i].toFixed(1)}km</div>` : ''}
+            ${legs[i] ? `<div class="km">↳ ${legs[i].toFixed(1)}km 이동</div>` : ''}
           </div>
           <a class="navbtn" href="${esc(kakaoTo(s.v.title, s.lat, s.lng))}" target="_blank" rel="noopener">${icon('nav')} 길안내</a>
         </div>`).join('')}
         ${!dayVisits.length ? `<div class="card empty"><b>이날 잡힌 심방이 없습니다</b>‘심방’ 화면에서 약속을 먼저 잡아 주세요.</div>` : ''}
       </div>
       ${noPos.length ? `<div class="notice">주소 좌표가 없는 곳 ${noPos.length}곳: ${noPos.map(x => esc(x.title)).join(', ')}<br><span style="font-weight:500">가족 정보에서 도로명 주소를 입력하면 자동으로 지도에 표시됩니다.</span></div>` : ''}
-      ${!start ? `<div class="notice">‘설정’에서 교회 주소를 넣으면 교회에서 출발하는 동선으로 계산합니다.</div>` : ''}`;
+      ${!start ? `<div class="notice">‘설정’에서 교회 주소를 넣으면 교회에서 출발하는 동선으로 계산합니다.</div>` : ''}
+      ${!KAKAO_KEY ? `<div class="notice" style="background:#eef2f8;color:#34495e">지금은 임시 지도입니다. config.js 에 카카오 지도 키(KAKAO_JS_KEY)를 넣으면 카카오맵으로 바뀝니다.</div>` : ''}`;
 
     $('[data-date]', v).addEventListener('change', e => { S.mapDate = e.target.value || today(); renderView(); });
     $$('[data-day]', v).forEach(b => b.addEventListener('click', () => {
@@ -1011,31 +1101,18 @@
     $$('[name=ord]', v).forEach(r => r.addEventListener('change', () => { S.mapOrder = r.value; renderView(); }));
     bindVisitCards(v);
 
-    loadLeaflet().then(() => {
-      const box = $('#map');
-      if (!box || !window.L) return;
-      if (leafletMap) { leafletMap.remove(); leafletMap = null; }
-      const L = window.L;
-      leafletMap = L.map(box, { zoomControl: true, attributionControl: true });
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(leafletMap);
-      const pts = [];
-      if (start) {
-        L.marker([start.lat, start.lng], { icon: L.divIcon({ className: '', html: `<div class="pin start"><b>⛪</b></div>`, iconSize: [38, 38], iconAnchor: [19, 38] }) })
-          .addTo(leafletMap).bindPopup(esc(S.settings.churchName));
-        pts.push([start.lat, start.lng]);
-      }
-      ordered.forEach((s, i) => {
-        L.marker([s.lat, s.lng], { icon: L.divIcon({ className: '', html: `<div class="pin"><b>${i + 1}</b></div>`, iconSize: [38, 38], iconAnchor: [19, 38] }) })
-          .addTo(leafletMap).bindPopup(`<b>${i + 1}. ${esc(s.v.title)}</b><br>${esc(s.v.time || '')} ${esc(fullAddr(s.h))}<br><a href="${esc(kakaoTo(s.v.title, s.lat, s.lng))}" target="_blank" rel="noopener">카카오맵 길안내</a>`);
-        pts.push([s.lat, s.lng]);
-      });
-      if (pts.length > 1) L.polyline(pts, { color: '#24477a', weight: 4, opacity: .7, dashArray: '8 8' }).addTo(leafletMap);
-      if (pts.length) leafletMap.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
-      else leafletMap.setView([36.3, 127.8], 7);
-    }).catch(() => {
-      const box = $('#map');
-      if (box) box.innerHTML = '<div class="empty"><b>지도를 불러오지 못했습니다</b>아래 목록의 ‘길안내’는 그대로 쓰실 수 있습니다.</div>';
-    });
+    const box = $('#map', v);
+    const fail = () => { if (box.isConnected) box.innerHTML = '<div class="empty"><b>지도를 불러오지 못했습니다</b>아래 목록의 ‘길안내’는 그대로 쓰실 수 있습니다.</div>'; };
+    if (KAKAO_KEY) {
+      loadKakao().then(async () => {
+        if (!box.isConnected) return;
+        drawKakao(box, start, ordered);
+        // 좌표 없는 집이 있으면 카카오로 찾아 저장 → 다시 그림
+        if (noPos.length && await fillMissingCoords(noPos.map(x => hh(x.householdId)))) { if (S.view === 'map') renderView(); }
+      }).catch(fail);
+    } else {
+      loadLeaflet().then(() => { if (box.isConnected) drawLeaflet(box, start, ordered); }).catch(fail);
+    }
   }
 
   /* ====================== 설정 ====================== */
@@ -1081,7 +1158,11 @@
       ev.preventDefault();
       const fd = Object.fromEntries(new FormData(form));
       Object.keys(fd).forEach(k => { fd[k] = k === 'churchName' || k === 'churchAddress' ? fd[k].trim() : fd[k].split(/[,\n]/).map(x => x.trim()).filter(Boolean).join(','); });
-      if (fd.churchAddress !== s.churchAddress) { fd.churchLat = ''; fd.churchLng = ''; }
+      if (fd.churchAddress !== s.churchAddress) {
+        fd.churchLat = ''; fd.churchLng = '';
+        const g = fd.churchAddress ? await kakaoGeocode(fd.churchAddress) : null;
+        if (g) { fd.churchLat = g.lat; fd.churchLng = g.lng; }
+      }
       const saved = await run(() => API.call('saveSettings', { settings: fd }), '설정을 저장했습니다');
       S.settings = { ...DEFAULT_SETTINGS, ...saved };
       renderShell();
