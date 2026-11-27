@@ -7,7 +7,7 @@
  * KAKAO_JS_KEY : 카카오 지도 JavaScript 키 (README '카카오맵 연결' 참고). 비우면 임시 지도(OpenStreetMap)로 표시
  */
 window.GYOJEOK_CONFIG = {
-  API_URL: '',
-  CHURCH_NAME: '우리교회',
+  API_URL: 'https://script.google.com/macros/s/AKfycbwIJSYD87pBcrKVqFnLzMG0lUxSscm-5y_O0aIilyH1U8bXOjX_6U2TS1WogN9PPtBd/exec',
+  CHURCH_NAME: '장유중앙교회',
   KAKAO_JS_KEY: ''
 };
