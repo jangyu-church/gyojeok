@@ -364,3 +364,12 @@ input[type=date].input, input[type=time].input { -webkit-appearance: none; appea
   .callbtn { width: 50px; height: 50px; }
 }
 .mcard .sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+
+/* 버튼 글자는 한 줄로 */
+.btn, .iconbtn, .navbtn, .badge { white-space: nowrap; }
+.btn { min-width: 0; }
+.btn-row > .btn { padding: 0 12px; }
+@media (max-width: 400px) {
+  .btn.sm { padding: 0 10px; font-size: .88rem; gap: 5px; }
+  h2.sec { flex-wrap: wrap; }
+}

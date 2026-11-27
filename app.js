@@ -498,7 +498,7 @@
       </div>
 
       <h2 class="sec">${icon('home')} 가족 <span class="count">${fam.length}명</span><span class="grow"></span>
-        <button class="btn soft sm" data-fam>${icon('edit')} 가족 수정·추가</button></h2>
+        <button class="btn soft sm" data-fam>${icon('edit')} 가족 수정</button></h2>
       <div class="family">
         ${fam.map(f => `<div class="card fam-item ${f.id === m.id ? 'me' : ''}" data-mid="${esc(f.id)}">
           <span class="rel">${esc(f.relation || '')}</span>
@@ -577,7 +577,7 @@
         <div class="card fieldset">
           <div class="legend">${icon('users')} 가족 구성원<span class="grow"></span></div>
           <div id="people" style="display:grid;gap:12px">${people.map(personBlock).join('')}</div>
-          <button type="button" class="btn soft block" data-addp>${icon('plus')} 가족 한 명 더 추가</button>
+          <button type="button" class="btn soft block" data-addp>${icon('plus')} 가족 추가</button>
         </div>
         <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 저장하기</button></div>
       </form>`,
@@ -776,7 +776,7 @@
         ${sel !== today() ? `<button class="btn sm" data-today>오늘</button>` : ''}</h2>
       <div class="btn-row" style="margin-bottom:12px">
         <button class="btn primary" data-new>${icon('plus')} 심방 잡기</button>
-        <button class="btn soft" data-route ${dayList.length ? '' : 'disabled'}>${icon('map')} 이날 동선 보기</button>
+        <button class="btn soft" data-route ${dayList.length ? '' : 'disabled'}>${icon('map')} 동선 보기</button>
       </div>
       <div class="vlist">
         ${dayList.length ? dayList.map(visitCard).join('') : `<div class="card empty"><b>이날은 약속이 없습니다</b>다가오는 예정 심방 ${upcoming}건</div>`}
@@ -816,7 +816,7 @@
       </div>
       <div class="btn-row">
         ${phone ? `<a class="btn sm" href="tel:${esc(digits(phone))}">${icon('phone')} 전화</a>` : ''}
-        ${x.status === '예정' ? `<button class="btn sm accent" data-open="${esc(x.id)}">${icon('edit')} 다녀와서 기록</button>` : `<button class="btn sm" data-open="${esc(x.id)}">${icon('edit')} 기록 보기</button>`}
+        ${x.status === '예정' ? `<button class="btn sm accent" data-open="${esc(x.id)}">${icon('edit')} 기록하기</button>` : `<button class="btn sm" data-open="${esc(x.id)}">${icon('edit')} 기록 보기</button>`}
       </div>
     </div>`;
   }
