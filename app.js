@@ -42,7 +42,10 @@
   };
   const digits = s => String(s || '').replace(/\D/g, '');
   const fmtPhone = s => {
-    const d = digits(s);
+    let d = digits(s);
+    if (d.length === 10 && d.startsWith('1')) d = '0' + d;      // 엑셀에서 앞 0이 빠진 휴대폰
+    if (d.length === 9 && /^[1-9]/.test(d) && !d.startsWith('2')) d = '0' + d;
+    if (d.length === 8 && d.startsWith('2')) d = '0' + d;
     if (d.length === 11) return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
     if (d.length === 10) return d.startsWith('02') ? `02-${d.slice(2, 6)}-${d.slice(6)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
     if (d.length === 9 && d.startsWith('02')) return `02-${d.slice(2, 5)}-${d.slice(5)}`;
@@ -63,6 +66,8 @@
     if (!t) return '';
     let m = t.match(/^(\d{4})[.\-/ ]?(\d{1,2})[.\-/ ]?(\d{1,2})$/);
     if (!m && /^\d{8}$/.test(t)) m = [t, t.slice(0, 4), t.slice(4, 6), t.slice(6)];
+    if (!m) { const k = t.match(/^(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?/); if (k) m = k; }
+    if (!m) { const k = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/); if (k) m = [t, k[3].length === 4 ? k[3] : (Number(k[3]) > new Date().getFullYear() % 100 ? '19' : '20') + k[3], k[1], k[2]]; }
     if (!m) { const k = t.match(/^(\d{2})[.\-/ ]?(\d{2})[.\-/ ]?(\d{2})$/); if (k) m = [t, (Number(k[1]) > new Date().getFullYear() % 100 ? '19' : '20') + k[1], k[2], k[3]]; }
     return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : t;
   };
@@ -1115,6 +1120,236 @@
     }
   }
 
+  /* ====================== 엑셀로 교인 가져오기 ====================== */
+  // [필드, 화면 이름, 필수, 엑셀 머리글 후보]
+  const IMPORT_FIELDS = [
+    ['name', '이름', true, ['이름', '성명', '교인명', '성도명', '교인이름', 'name']],
+    ['familyKey', '가족번호', false, ['가족번호', '가족코드', '세대번호', '가정번호', '가구번호', '가족id', '가족no', '가족', '세대코드']],
+    ['headName', '세대주', false, ['세대주', '세대주명', '세대주이름', '가장', '가족대표', '호주']],
+    ['relation', '가족관계', false, ['관계', '가족관계', '세대주관계', '세대주와의관계', '세대관계']],
+    ['gender', '성별', false, ['성별', '남녀', '남여', 'gender']],
+    ['birth', '생년월일', false, ['생년월일', '생일', '출생일', '생년', '출생', 'birth']],
+    ['phone', '휴대폰', false, ['휴대폰', '핸드폰', '휴대전화', '이동전화', '휴대폰번호', '핸드폰번호', '연락처', 'hp', '휴대번호', 'mobile']],
+    ['homePhone', '집전화', false, ['집전화', '자택전화', '자택', '전화번호', '전화', '집전화번호']],
+    ['zip', '우편번호', false, ['우편번호', '우편', 'zip']],
+    ['address', '주소', false, ['주소', '도로명주소', '자택주소', '주소1', '기본주소', '집주소', '거주지']],
+    ['addressDetail', '상세주소', false, ['상세주소', '주소2', '나머지주소', '세부주소']],
+    ['office', '직분', false, ['직분', '직책', '교회직분', '직분명']],
+    ['baptism', '세례', false, ['세례', '신급', '세례구분', '세례여부', '세례상태', '입교']],
+    ['district', '구역', false, ['구역', '교구', '구역명', '지역', '교구구역']],
+    ['group', '목장', false, ['목장', '셀', '소그룹', '목장명', '셀명', '순', '다락방', '속회', '가정교회']],
+    ['regDate', '등록일', false, ['등록일', '등록일자', '교회등록일', '등록날짜', '등록년월일']],
+    ['status', '교적상태', false, ['상태', '교적상태', '재적상태', '재적구분', '교인구분', '교인상태']],
+    ['memo', '메모', false, ['메모', '비고', '특이사항', '참고', '기타']]
+  ];
+  const normH = s => String(s || '').replace(/[\s_\-()[\]·.:/]/g, '').toLowerCase();
+  const REL_MAP = {
+    본인: '세대주', 가장: '세대주', 세대주: '세대주', 호주: '세대주',
+    처: '배우자', 부인: '배우자', 아내: '배우자', 남편: '배우자', 배우자: '배우자', 부: '부모', 모: '부모',
+    아들: '자녀', 딸: '자녀', 자: '자녀', 녀: '자녀', 자녀: '자녀', 장남: '자녀', 장녀: '자녀', 차남: '자녀', 차녀: '자녀', 삼남: '자녀', 삼녀: '자녀', 막내: '자녀',
+    아버지: '부모', 어머니: '부모', 부친: '부모', 모친: '부모', 시부: '부모', 시모: '부모', 장인: '부모', 장모: '부모', 부모: '부모',
+    손자: '손자녀', 손녀: '손자녀', 손자녀: '손자녀',
+    형: '형제자매', 동생: '형제자매', 누나: '형제자매', 언니: '형제자매', 오빠: '형제자매', 형제: '형제자매', 자매: '형제자매'
+  };
+  const normRel = r => { const t = String(r || '').trim(); return REL_MAP[t] || t; };
+  const normGender = g => { const t = String(g || '').trim().toLowerCase(); if (/^(남|남자|m|male|man|1)$/.test(t)) return '남'; if (/^(여|여자|f|female|woman|2)$/.test(t)) return '여'; return ''; };
+
+  function findHeaderRow(rows) {
+    const aliases = new Set(IMPORT_FIELDS.flatMap(f => f[3].map(normH)));
+    let best = -1, bestN = 1;
+    rows.slice(0, 15).forEach((r, i) => {
+      const n = r.filter(c => aliases.has(normH(c))).length;
+      if (n > bestN) { best = i; bestN = n; }
+    });
+    return best;
+  }
+  function guessMap(headers) {
+    const H = headers.map(normH), used = new Set(), map = {};
+    const pass = exact => IMPORT_FIELDS.forEach(([k, , , al]) => {
+      if (map[k] !== undefined) return;
+      for (const a of al.map(normH)) {
+        const i = H.findIndex((h, j) => !used.has(j) && h && (exact ? h === a : a.length >= 2 && h.includes(a)));
+        if (i >= 0) { map[k] = i; used.add(i); return; }
+      }
+    });
+    pass(true); pass(false);
+    return map;
+  }
+
+  function buildImport(rows, hdr, map) {
+    const get = (row, k) => (map[k] !== undefined && map[k] >= 0 ? String(row[map[k]] ?? '').trim() : '');
+    const groups = new Map();
+    const skipped = { noName: 0, dup: 0 };
+    const seen = new Set(S.members.map(m => m.name + '|' + digits(fmtPhone(m.phone))));
+    const seenBirth = new Set(S.members.filter(m => m.birth).map(m => m.name + '|' + m.birth));
+    let basis = map.familyKey >= 0 && map.familyKey !== undefined ? '가족번호' : (map.headName !== undefined && map.headName >= 0 ? '세대주+주소' : '같은 주소');
+    rows.slice(hdr + 1).forEach((row, i) => {
+      if (!row.some(c => String(c).trim())) return;
+      const name = get(row, 'name').replace(/\s+/g, '');
+      if (!name) { skipped.noName++; return; }
+      const phone = fmtPhone(get(row, 'phone'));
+      const birth = normDate(get(row, 'birth'));
+      const k1 = name + '|' + digits(phone), k2 = name + '|' + birth;
+      if ((digits(phone) && seen.has(k1)) || (birth && seenBirth.has(k2))) { skipped.dup++; return; }
+      if (digits(phone)) seen.add(k1);
+      if (birth) seenBirth.add(k2);
+      const address = get(row, 'address'), homePhone = fmtPhone(get(row, 'homePhone'));
+      const fk = get(row, 'familyKey'), head = get(row, 'headName').replace(/\s+/g, '');
+      const key = fk ? 'F:' + fk
+        : head ? 'H:' + head + '|' + address.replace(/\s/g, '')
+        : address ? 'A:' + address.replace(/\s/g, '') + '|' + get(row, 'addressDetail').replace(/\s/g, '')
+        : 'P:' + i;
+      if (!groups.has(key)) groups.set(key, { h: { id: uid('H'), name: '', zip: '', address: '', addressDetail: '', homePhone: '', lat: '', lng: '', memo: '' }, members: [] });
+      const g = groups.get(key);
+      if (!g.h.address && address) { g.h.address = address; g.h.addressDetail = get(row, 'addressDetail'); g.h.zip = get(row, 'zip'); }
+      if (!g.h.homePhone && homePhone) g.h.homePhone = homePhone;
+      let relation = normRel(get(row, 'relation'));
+      if (!relation && head && head === name) relation = '세대주';
+      g.members.push({
+        id: uid('M'), householdId: g.h.id, name, relation,
+        gender: normGender(get(row, 'gender')), birth, phone,
+        office: get(row, 'office'), baptism: get(row, 'baptism'),
+        district: get(row, 'district'), group: get(row, 'group'),
+        regDate: normDate(get(row, 'regDate')), status: get(row, 'status') || '재적', memo: get(row, 'memo')
+      });
+    });
+    const households = [...groups.values()];
+    households.forEach(g => {
+      if (!g.members.some(m => m.relation === '세대주')) {
+        const first = g.members.find(m => !m.relation) || g.members[0];
+        if (!first.relation || g.members.length === 1) first.relation = '세대주';
+      }
+      g.members.sort(byRelation);
+      g.h.name = `${(g.members.find(m => m.relation === '세대주') || g.members[0]).name} 가정`;
+    });
+    return { households, skipped, basis, count: households.reduce((n, g) => n + g.members.length, 0) };
+  }
+
+  function loadXLSX() {
+    return window.XLSX ? Promise.resolve() : loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+  }
+
+  function openImport() {
+    let rows = null, hdr = -1, map = {}, plan = null;
+    openSheet({
+      title: '엑셀로 교인 가져오기',
+      body: `
+        <div class="card fieldset">
+          <div class="legend">① 엑셀 파일 고르기</div>
+          <div>디모데 등에서 내려받은 <b>교인 명단 엑셀</b>(.xls, .xlsx, .csv)을 고르세요.</div>
+          <div class="tip">파일은 이 기기 안에서만 읽고, 우리 교회 구글 시트로만 저장됩니다.</div>
+          <label class="btn primary block" style="cursor:pointer">${icon('plus')} 파일 선택<input type="file" accept=".xls,.xlsx,.csv,.xlsm" hidden data-file></label>
+          <div data-fname class="tip"></div>
+        </div>
+        <div data-step2></div>`,
+      onMount: el => {
+        const step2 = $('[data-step2]', el);
+        const render = () => {
+          plan = buildImport(rows, hdr, map);
+          const headers = rows[hdr].map(h => String(h).trim());
+          const opts = cur => `<option value="-1">(없음)</option>` + headers.map((h, i) => h ? `<option value="${i}" ${cur === i ? 'selected' : ''}>${esc(h)}</option>` : '').join('');
+          const sample = plan.households.slice(0, 6);
+          step2.innerHTML = `
+            <div class="card fieldset" style="margin-top:16px">
+              <div class="legend">② 칸 맞추기</div>
+              <div class="tip">엑셀의 어느 칸이 무엇인지 자동으로 맞췄습니다. 틀린 곳만 고쳐 주세요.</div>
+              <div class="grid2">
+                ${IMPORT_FIELDS.map(([k, label, req]) => `<div class="field"><label>${label}${req ? ' <span class="req">*</span>' : ''}</label><select data-map="${k}">${opts(map[k] ?? -1)}</select></div>`).join('')}
+              </div>
+            </div>
+            <div class="card fieldset" style="margin-top:16px">
+              <div class="legend">③ 미리 보기</div>
+              <div style="font-size:1.15rem;font-weight:800">${plan.count}명 · ${plan.households.length}세대</div>
+              <div class="tip">가족은 <b>${plan.basis}</b> 기준으로 묶었습니다.
+                ${plan.skipped.noName ? `· 이름 없는 줄 ${plan.skipped.noName}개 제외` : ''}
+                ${plan.skipped.dup ? `· 이미 등록된 분 ${plan.skipped.dup}명 건너뜀` : ''}</div>
+              <div style="display:grid;gap:8px">
+                ${sample.map(g => `<div class="person" style="gap:4px">
+                  <div style="font-weight:800">${esc(g.h.name)} <span class="muted" style="font-weight:600">${g.members.length}명</span></div>
+                  <div class="tip">${esc([g.h.address, g.h.addressDetail].filter(Boolean).join(' ')) || '주소 없음'}</div>
+                  <div>${g.members.map(m => `<span style="white-space:nowrap">${esc(m.name)}<span class="muted">(${esc([m.relation, m.office].filter(Boolean).join('·'))})</span></span>`).join(', ')}</div>
+                </div>`).join('')}
+                ${plan.households.length > sample.length ? `<div class="tip">… 외 ${plan.households.length - sample.length}세대</div>` : ''}
+              </div>
+            </div>
+            <div class="form-actions"><button class="btn primary" data-go ${plan.count ? '' : 'disabled'}>${icon('check')} ${plan.count}명 가져오기</button></div>
+            <div data-prog></div>`;
+          $$('[data-map]', step2).forEach(sel => sel.addEventListener('change', () => { map[sel.dataset.map] = Number(sel.value); render(); }));
+          $('[data-go]', step2).addEventListener('click', () => runImport(step2));
+        };
+
+        const runImport = async box => {
+          if (map.name === undefined || map.name < 0) { toast('이름 칸을 먼저 맞춰 주세요.'); return; }
+          if (!confirm(`${plan.count}명(${plan.households.length}세대)을 교적에 등록합니다. 계속할까요?`)) return;
+          const btn = $('[data-go]', box); btn.disabled = true;
+          const prog = $('[data-prog]', box);
+          const CH = 25;
+          let done = 0, people = 0;
+          try {
+            for (let i = 0; i < plan.households.length; i += CH) {
+              const part = plan.households.slice(i, i + CH);
+              prog.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">저장 중… ${people}/${plan.count}명 (주소 좌표도 함께 찾느라 조금 걸립니다)</div>`;
+              const out = await API.call('batch', { ops: [
+                { op: 'upsert', table: 'households', rows: part.map(g => g.h) },
+                { op: 'upsert', table: 'members', rows: part.flatMap(g => g.members) }
+              ] });
+              merge(out);
+              done += part.length; people += part.reduce((n, g) => n + g.members.length, 0);
+            }
+            // 새로 나온 직분·구역·목장·세례 이름을 설정 목록에 추가
+            const add = {};
+            [['offices', 'office'], ['baptisms', 'baptism'], ['districts', 'district'], ['groups', 'group'], ['statuses', 'status']].forEach(([sk, mk]) => {
+              let cur = list(sk);
+              const extra = [...new Set(plan.households.flatMap(g => g.members.map(m => m[mk])).filter(v => v && !cur.includes(v)))];
+              if (!extra.length) return;
+              // 구역·목장은 아무도 쓰지 않는 처음 예시 이름(1구역, 1목장…)을 정리
+              if (sk === 'districts' || sk === 'groups') {
+                const defaults = DEFAULT_SETTINGS[sk].split(',');
+                cur = cur.filter(v => !defaults.includes(v) || S.members.some(m => m[mk] === v));
+              }
+              add[sk] = cur.concat(extra).join(',');
+            });
+            if (Object.keys(add).length) {
+              const saved = await API.call('saveSettings', { settings: add });
+              S.settings = { ...DEFAULT_SETTINGS, ...saved };
+            }
+            refreshAll();
+            prog.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${people}명(${done}세대)을 등록했습니다.${Object.keys(add).length ? ' 새 직분·구역·목장 이름도 설정에 추가했습니다.' : ''}</div>`;
+            btn.textContent = '완료';
+            toast(`${people}명을 등록했습니다`);
+          } catch (e) {
+            refreshAll();
+            prog.innerHTML = `<div class="notice">${people}명까지 저장한 뒤 멈췄습니다: ${esc(e.message)}<br>다시 ‘가져오기’를 누르면 이미 들어간 분은 건너뛰고 이어서 저장합니다.</div>`;
+            btn.disabled = false;
+          }
+        };
+
+        $('[data-file]', el).addEventListener('change', async ev => {
+          const f = ev.target.files[0];
+          if (!f) return;
+          $('[data-fname]', el).textContent = f.name;
+          busy(true);
+          try {
+            await loadXLSX();
+            const wb = window.XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+            // 머리글을 찾을 수 있는 첫 시트 사용
+            let found = false;
+            for (const name of wb.SheetNames) {
+              const r = window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' });
+              const h = findHeaderRow(r);
+              if (h >= 0) { rows = r; hdr = h; found = true; break; }
+            }
+            if (!found) { step2.innerHTML = `<div class="notice" style="margin-top:16px">이름·전화 같은 머리글 줄을 찾지 못했습니다. 엑셀 첫 부분에 ‘이름’, ‘휴대폰’ 같은 칸 제목이 있는지 확인해 주세요.</div>`; return; }
+            map = guessMap(rows[hdr]);
+            render();
+          } catch (e) {
+            step2.innerHTML = `<div class="notice" style="margin-top:16px">파일을 읽지 못했습니다: ${esc(e.message)}</div>`;
+          } finally { busy(false); ev.target.value = ''; }
+        });
+      }
+    });
+  }
+
   /* ====================== 설정 ====================== */
   function viewSettings(v) {
     const s = S.settings;
@@ -1126,6 +1361,11 @@
         <div>화면에 보이는 교인은 모두 <b>가상 데이터</b>이며, 이 기기 안에만 저장됩니다. 실제로 쓰시려면 README 안내대로 구글 시트를 연결하고 <b>config.js</b>에 주소를 넣어 주세요.</div>
         <button class="btn" data-reset>${icon('refresh')} 데모 데이터 처음으로</button>
       </div>` : ''}
+      <div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('users')} 교인 명단 가져오기</div>
+        <div>디모데 등에서 내려받은 엑셀 명단을 한 번에 등록합니다. 같은 가족은 자동으로 한 세대로 묶습니다.</div>
+        <button class="btn soft block" data-import>${icon('plus')} 엑셀로 가져오기</button>
+      </div>
       <form class="form settings-list" id="setForm">
         <div class="card fieldset">
           <div class="legend">${icon('cross')} 교회 정보</div>
@@ -1167,6 +1407,7 @@
       S.settings = { ...DEFAULT_SETTINGS, ...saved };
       renderShell();
     });
+    $('[data-import]', v).addEventListener('click', openImport);
     $('[data-reset]', v)?.addEventListener('click', async () => {
       if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
       Demo.reset();
