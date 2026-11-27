@@ -1,0 +1,1154 @@
+/* 교적부 — 교회 교적 관리 웹앱
+ * 화면: 교인 · 심방 · 동선 · 설정
+ * 데이터: 구글 시트 (Apps Script 웹 앱 경유). API_URL 이 비어 있으면 데모 모드.
+ */
+(() => {
+  'use strict';
+
+  const CFG = window.GYOJEOK_CONFIG || {};
+  const DEMO = !CFG.API_URL;
+
+  /* ====================== 유틸 ====================== */
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 무시 */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* 무시 */ } }
+  };
+  const uid = p => p + Date.now().toString(36).slice(-6) + Math.random().toString(36).slice(2, 6);
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => ymd(new Date());
+  const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+  const fmtDate = s => {
+    if (!s) return '';
+    const d = new Date(s + 'T00:00:00');
+    if (isNaN(d)) return s;
+    return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
+  };
+  const fmtShort = s => {
+    const d = new Date(s + 'T00:00:00');
+    if (isNaN(d)) return s;
+    return `${d.getMonth() + 1}/${d.getDate()}(${DOW[d.getDay()]})`;
+  };
+  const digits = s => String(s || '').replace(/\D/g, '');
+  const fmtPhone = s => {
+    const d = digits(s);
+    if (d.length === 11) return `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}`;
+    if (d.length === 10) return d.startsWith('02') ? `02-${d.slice(2, 6)}-${d.slice(6)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+    if (d.length === 9 && d.startsWith('02')) return `02-${d.slice(2, 5)}-${d.slice(5)}`;
+    return s || '';
+  };
+  const age = birth => {
+    if (!birth || !/^\d{4}/.test(birth)) return '';
+    const b = new Date(birth.length === 4 ? birth + '-01-01' : birth + 'T00:00:00');
+    if (isNaN(b)) return '';
+    const n = new Date();
+    let a = n.getFullYear() - b.getFullYear();
+    if (n < new Date(n.getFullYear(), b.getMonth(), b.getDate())) a--;
+    return a;
+  };
+  // 19650302 / 1965.3.2 / 65-03-02 → 1965-03-02
+  const normDate = s => {
+    const t = String(s || '').trim();
+    if (!t) return '';
+    let m = t.match(/^(\d{4})[.\-/ ]?(\d{1,2})[.\-/ ]?(\d{1,2})$/);
+    if (!m && /^\d{8}$/.test(t)) m = [t, t.slice(0, 4), t.slice(4, 6), t.slice(6)];
+    if (!m) { const k = t.match(/^(\d{2})[.\-/ ]?(\d{2})[.\-/ ]?(\d{2})$/); if (k) m = [t, (Number(k[1]) > new Date().getFullYear() % 100 ? '19' : '20') + k[1], k[2], k[3]]; }
+    return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : t;
+  };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const kakaoSearch = q => `https://map.kakao.com/link/search/${encodeURIComponent(q)}`;
+  const kakaoTo = (name, lat, lng) => `https://map.kakao.com/link/to/${encodeURIComponent(String(name).replace(/,/g, ' '))},${lat},${lng}`;
+  const kakaoMap = (name, lat, lng) => `https://map.kakao.com/link/map/${encodeURIComponent(String(name).replace(/,/g, ' '))},${lat},${lng}`;
+
+  // 초성 검색
+  const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+  const chosung = s => Array.from(String(s)).map(ch => {
+    const c = ch.charCodeAt(0) - 0xAC00;
+    return c >= 0 && c < 11172 ? CHO[Math.floor(c / 588)] : ch;
+  }).join('');
+  const isChoQuery = q => q && Array.from(q).every(ch => CHO.includes(ch));
+
+  /* ====================== 아이콘 ====================== */
+  const ICONS = {
+    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+    sms: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    pin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+    nav: '<polygon points="3 11 22 2 13 21 11 13 3 11"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    back: '<polyline points="15 18 9 12 15 6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+    cal: '<rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    map: '<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    right: '<polyline points="9 18 15 12 9 6"/>',
+    left: '<polyline points="15 18 9 12 15 6"/>',
+    home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+    cross: '<line x1="12" y1="2" x2="12" y2="22"/><line x1="5" y1="8" x2="19" y2="8"/>',
+    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>'
+  };
+  const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+  /* ====================== 상태 ====================== */
+  const DEFAULT_SETTINGS = {
+    churchName: CFG.CHURCH_NAME || '우리교회',
+    churchAddress: '', churchLat: '', churchLng: '',
+    offices: '목사,전도사,장로,권사,안수집사,집사,서리집사,성도',
+    baptisms: '세례,입교,유아세례,학습,미세례',
+    districts: '1구역,2구역,3구역',
+    groups: '1목장,2목장,3목장',
+    relations: '세대주,배우자,자녀,부모,형제자매,손자녀,기타',
+    statuses: '재적,새가족,장기결석,전출,별세',
+    visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방'
+  };
+  const INACTIVE = ['전출', '별세'];
+
+  const S = {
+    token: store.get('gj_token'),
+    settings: { ...DEFAULT_SETTINGS },
+    households: [], members: [], visits: [],
+    view: store.get('gj_view') || 'members',
+    filter: { q: '', district: '', group: '', office: '', status: 'active' },
+    cal: null,
+    mapDate: today(),
+    mapOrder: 'near'
+  };
+  const list = k => String(S.settings[k] || DEFAULT_SETTINGS[k] || '').split(',').map(s => s.trim()).filter(Boolean);
+  const hh = id => S.households.find(h => h.id === id);
+  const mem = id => S.members.find(m => m.id === id);
+  const membersOf = hid => S.members.filter(m => m.householdId === hid).sort(byRelation);
+  const relRank = r => { const i = list('relations').indexOf(r); return i < 0 ? 99 : i; };
+  function byRelation(a, b) { return relRank(a.relation) - relRank(b.relation) || (a.birth || '').localeCompare(b.birth || ''); }
+  const headOf = hid => membersOf(hid)[0];
+  const fullAddr = h => h ? [h.address, h.addressDetail].filter(Boolean).join(' ') : '';
+
+  /* ====================== 서버 통신 ====================== */
+  const API = {
+    async call(action, payload = {}) {
+      if (DEMO) return Demo.call(action, payload);
+      let res;
+      try {
+        res = await fetch(CFG.API_URL, {
+          method: 'POST',
+          body: JSON.stringify(Object.assign({ action, token: S.token }, payload))
+        });
+      } catch (e) {
+        throw new Error('서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요.');
+      }
+      const j = await res.json().catch(() => ({ ok: false, error: '서버 응답을 읽을 수 없습니다. Apps Script 배포 설정을 확인해 주세요.' }));
+      if (!j.ok) {
+        if (j.error === 'AUTH') { logout(true); throw new Error('로그인 시간이 지났습니다. 다시 로그인해 주세요.'); }
+        throw new Error(j.error || '알 수 없는 오류');
+      }
+      return j.data;
+    }
+  };
+
+  async function run(fn, okMsg) {
+    busy(true);
+    try {
+      const r = await fn();
+      if (okMsg) toast(okMsg);
+      return r;
+    } catch (e) {
+      toast(e.message || String(e));
+      throw e;
+    } finally {
+      busy(false);
+    }
+  }
+
+  function merge(out) {
+    ['households', 'members', 'visits'].forEach(t => {
+      (out[t] || []).forEach(r => {
+        const i = S[t].findIndex(x => x.id === r.id);
+        if (i >= 0) S[t][i] = r; else S[t].push(r);
+      });
+    });
+  }
+  async function batch(ops) {
+    const out = await API.call('batch', { ops });
+    ops.filter(o => o.op === 'remove').forEach(o => { S[o.table] = S[o.table].filter(r => !o.ids.includes(r.id)); });
+    merge(out);
+    refreshAll();
+    return out;
+  }
+
+  /* ====================== 데모 모드 ====================== */
+  const Demo = {
+    KEY: 'gj_demo_db_v1',
+    db() {
+      let d = store.get(this.KEY);
+      if (!d) { d = demoData(); store.set(this.KEY, d); }
+      return d;
+    },
+    reset() { store.del(this.KEY); },
+    async call(action, p) {
+      await sleep(120);
+      const db = this.db();
+      const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      switch (action) {
+        case 'login': return { token: 'demo' };
+        case 'logout': return true;
+        case 'bootstrap': return db;
+        case 'geocode': return null;
+        case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
+        case 'batch': {
+          const out = { households: [], members: [], visits: [] };
+          (p.ops || []).forEach(op => {
+            if (op.op === 'upsert') {
+              op.rows.forEach(r => {
+                const row = { ...r, updated: now };
+                const i = db[op.table].findIndex(x => x.id === row.id);
+                if (i >= 0) db[op.table][i] = { ...db[op.table][i], ...row }; else db[op.table].push(row);
+                out[op.table].push(db[op.table].find(x => x.id === row.id));
+              });
+            } else if (op.op === 'remove') {
+              db[op.table] = db[op.table].filter(x => !op.ids.includes(x.id));
+            }
+          });
+          store.set(this.KEY, db);
+          return out;
+        }
+        default: throw new Error('데모에서 지원하지 않는 요청: ' + action);
+      }
+    }
+  };
+
+  function demoData() {
+    // 모든 이름·번호·주소는 화면 확인용 가상 데이터입니다.
+    const base = [35.1928, 128.8050];
+    const H = (id, name, address, dLat, dLng) => ({ id, name, zip: '', address, addressDetail: '', homePhone: '', lat: (base[0] + dLat).toFixed(6), lng: (base[1] + dLng).toFixed(6), memo: '' });
+    const households = [
+      H('H1', '김은혜 가정', '경남 김해시 장유로 100 (가상)', 0.004, -0.006),
+      H('H2', '박소망 가정', '경남 김해시 능동로 50 (가상)', -0.006, 0.004),
+      H('H3', '이믿음 가정', '경남 김해시 대청로 30 (가상)', 0.008, 0.010),
+      H('H4', '최사랑 가정', '경남 김해시 율하2로 20 (가상)', -0.010, 0.018),
+      H('H5', '정평강 가정', '경남 김해시 관동로 10 (가상)', 0.001, 0.022),
+      H('H6', '한기쁨 가정', '경남 김해시 신문로 70 (가상)', 0.014, -0.012)
+    ];
+    let n = 0;
+    const M = (hid, name, relation, gender, birth, office, baptism, district, group, status = '재적') =>
+      ({ id: 'M' + (++n), householdId: hid, name, relation, gender, birth, phone: `010-0000-${String(1000 + n * 37).slice(-4)}`, office, baptism, district, group, regDate: '2015-03-01', status, memo: '' });
+    const members = [
+      M('H1', '김은혜', '세대주', '여', '1962-04-12', '권사', '세례', '1구역', '1목장'),
+      M('H1', '오성실', '배우자', '남', '1959-09-03', '장로', '세례', '1구역', '1목장'),
+      M('H1', '오다윗', '자녀', '남', '1991-01-22', '집사', '세례', '1구역', '3목장'),
+      M('H2', '박소망', '세대주', '남', '1975-06-30', '안수집사', '세례', '2구역', '2목장'),
+      M('H2', '윤온유', '배우자', '여', '1978-11-08', '집사', '세례', '2구역', '2목장'),
+      M('H2', '박하람', '자녀', '여', '2008-02-14', '성도', '유아세례', '2구역', '2목장'),
+      M('H2', '박하준', '자녀', '남', '2012-07-19', '성도', '유아세례', '2구역', '2목장'),
+      M('H3', '이믿음', '세대주', '여', '1948-12-25', '권사', '세례', '1구역', '1목장'),
+      M('H4', '최사랑', '세대주', '남', '1983-03-15', '서리집사', '학습', '3구역', '3목장', '새가족'),
+      M('H4', '강자비', '배우자', '여', '1985-08-01', '성도', '미세례', '3구역', '3목장', '새가족'),
+      M('H5', '정평강', '세대주', '남', '1968-05-05', '장로', '세례', '3구역', '3목장'),
+      M('H5', '서인내', '배우자', '여', '1970-10-10', '권사', '세례', '3구역', '3목장'),
+      M('H6', '한기쁨', '세대주', '여', '1955-01-30', '권사', '세례', '2구역', '1목장')
+    ];
+    const t = new Date();
+    const d = k => { const x = new Date(t); x.setDate(x.getDate() + k); return ymd(x); };
+    const visits = [
+      { id: 'V1', date: d(0), time: '10:30', type: '가정심방', householdId: 'H3', memberIds: 'M8', title: '이믿음', place: '가정', pastor: '담임목사', status: '예정', note: '', prayer: '' },
+      { id: 'V2', date: d(0), time: '14:00', type: '병원심방', householdId: 'H6', memberIds: 'M13', title: '한기쁨', place: '병원', pastor: '담임목사', status: '예정', note: '', prayer: '' },
+      { id: 'V3', date: d(0), time: '16:00', type: '새가족심방', householdId: 'H4', memberIds: 'M9,M10', title: '최사랑 가정', place: '가정', pastor: '담임목사', status: '예정', note: '', prayer: '' },
+      { id: 'V4', date: d(2), time: '11:00', type: '대심방', householdId: 'H2', memberIds: 'M4,M5,M6,M7', title: '박소망 가정', place: '가정', pastor: '담임목사', status: '예정', note: '', prayer: '' },
+      { id: 'V5', date: d(-5), time: '15:00', type: '가정심방', householdId: 'H1', memberIds: 'M1,M2,M3', title: '김은혜 가정', place: '가정', pastor: '담임목사', status: '완료', note: '시편 23편으로 예배. 장로님 무릎 수술 후 회복 중이심.', prayer: '오성실 장로 무릎 회복\n오다윗 집사 직장 문제' },
+      { id: 'V6', date: d(-12), time: '19:30', type: '상담', householdId: 'H5', memberIds: 'M11', title: '정평강', place: '교회 목양실', pastor: '담임목사', status: '완료', note: '사업장 이전 문제로 상담.', prayer: '사업장 이전이 순조롭도록' }
+    ];
+    return {
+      settings: { ...DEFAULT_SETTINGS, churchName: CFG.CHURCH_NAME || '우리교회', churchAddress: '경남 김해시 장유 (데모 출발점)', churchLat: String(base[0]), churchLng: String(base[1]) },
+      households, members, visits
+    };
+  }
+
+  /* ====================== 토스트 · 로딩 ====================== */
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+  function busy(on) { $('#busy').hidden = !on; }
+
+  /* ====================== 시트(전체 화면 패널) ====================== */
+  const stack = [];
+  function openSheet({ title, body, actions = '', refresh, onMount }) {
+    const el = document.createElement('section');
+    el.className = 'sheet';
+    el.innerHTML = `
+      <div class="sheet-head"><div class="sheet-head-in">
+        <button class="iconbtn" data-close aria-label="뒤로">${icon('back')}</button>
+        <h3>${esc(title)}</h3>${actions}
+      </div></div>
+      <div class="sheet-body"></div>`;
+    $('.sheet-body', el).innerHTML = body;
+    $('#sheets').appendChild(el);
+    const entry = { el, refresh, onMount };
+    stack.push(entry);
+    history.pushState({ sheet: stack.length }, '');
+    $('[data-close]', el).addEventListener('click', () => closeSheet());
+    if (onMount) onMount(el);
+    return entry;
+  }
+  function closeSheet() { if (stack.length) history.back(); }
+  function popSheet() {
+    const e = stack.pop();
+    if (e) e.el.remove();
+  }
+  window.addEventListener('popstate', () => { if (stack.length) popSheet(); });
+  function closeAllSheets() {
+    const n = stack.length;
+    if (n) history.go(-n);
+  }
+  // 저장 후 시트를 닫고 다음 일을 하기 위한 대기
+  function closeSheetThen(fn) {
+    if (!stack.length) { fn && fn(); return; }
+    const target = stack.length - 1;
+    const h = () => { if (stack.length <= target) { window.removeEventListener('popstate', h); setTimeout(() => fn && fn(), 0); } };
+    window.addEventListener('popstate', h);
+    history.back();
+  }
+
+  function refreshAll() {
+    renderView();
+    stack.forEach(e => { if (e.refresh) e.refresh(e); });
+  }
+
+  /* ====================== 앱 껍데기 ====================== */
+  function renderShell() {
+    document.title = `${S.settings.churchName} 교적부`;
+    $('#root').innerHTML = `
+      <div class="app">
+        <header class="topbar"><div class="topbar-in">
+          <h1>${esc(S.settings.churchName)}<small>교적부</small></h1>
+          ${DEMO ? '<span class="demo-badge">데모</span>' : ''}
+        </div></header>
+        <main id="view"></main>
+        <nav class="nav"><div class="nav-in">
+          ${[['members', 'users', '교인'], ['visits', 'cal', '심방'], ['map', 'map', '동선'], ['settings', 'sliders', '설정']]
+            .map(([v, ic, label]) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${icon(ic)}<span>${label}</span></button>`).join('')}
+        </div></nav>
+      </div>`;
+    $$('.nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+    renderView();
+  }
+  function go(view) {
+    S.view = view;
+    store.set('gj_view', view);
+    $$('.nav button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+    renderView();
+    window.scrollTo(0, 0);
+  }
+  function renderView() {
+    const v = $('#view');
+    if (!v) return;
+    const fn = ({ members: viewMembers, visits: viewVisits, map: viewMap, settings: viewSettings })[S.view] || viewMembers;
+    fn(v);
+  }
+
+  /* ====================== 1. 교인 명단 ====================== */
+  function viewMembers(v) {
+    const f = S.filter;
+    const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+    v.innerHTML = `
+      <div class="search">${icon('search')}<input id="q" type="search" placeholder="이름 · 전화 · 주소 · 초성(ㄱㅇㅎ)" value="${esc(f.q)}" autocomplete="off"></div>
+      <div class="filters">
+        <select data-f="district" class="${f.district ? 'set' : ''}">${opt(list('districts'), f.district, '구역 전체')}</select>
+        <select data-f="group" class="${f.group ? 'set' : ''}">${opt(list('groups'), f.group, '목장 전체')}</select>
+        <select data-f="office" class="${f.office ? 'set' : ''}">${opt(list('offices'), f.office, '직분 전체')}</select>
+        <select data-f="status" class="${f.status !== 'active' ? 'set' : ''}">
+          <option value="active" ${f.status === 'active' ? 'selected' : ''}>현재 교인</option>
+          <option value="all" ${f.status === 'all' ? 'selected' : ''}>전체(전출·별세 포함)</option>
+          ${list('statuses').map(s => `<option value="${esc(s)}" ${f.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="list-head">
+        <div class="summary" id="summary"></div>
+        <button class="btn primary sm" id="addFamily">${icon('plus')} 가족 등록</button>
+      </div>
+      <ul class="mlist" id="mlist"></ul>`;
+    const q = $('#q', v);
+    q.addEventListener('input', () => { f.q = q.value; renderMemberList(); });
+    $$('select[data-f]', v).forEach(s => s.addEventListener('change', () => {
+      f[s.dataset.f] = s.value;
+      s.classList.toggle('set', s.dataset.f === 'status' ? s.value !== 'active' : !!s.value);
+      renderMemberList();
+    }));
+    $('#addFamily', v).addEventListener('click', () => openFamilyForm());
+    renderMemberList();
+  }
+
+  function filteredMembers() {
+    const f = S.filter;
+    const q = f.q.trim();
+    const qd = digits(q);
+    const cho = isChoQuery(q.replace(/\s/g, ''));
+    return S.members.filter(m => {
+      if (f.status === 'active' && INACTIVE.includes(m.status)) return false;
+      if (f.status !== 'active' && f.status !== 'all' && m.status !== f.status) return false;
+      if (f.district && m.district !== f.district) return false;
+      if (f.group && m.group !== f.group) return false;
+      if (f.office && m.office !== f.office) return false;
+      if (!q) return true;
+      if (cho) return chosung(m.name).includes(q.replace(/\s/g, ''));
+      if (m.name.includes(q)) return true;
+      if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
+      const h = hh(m.householdId);
+      return !!(h && fullAddr(h).includes(q));
+    }).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
+  function memberCard(m) {
+    const h = hh(m.householdId);
+    const head = h ? headOf(h.id) : null;
+    const sub = [m.district, m.group, head && head.id !== m.id ? `${m.relation || '가족'} · ${head.name}` : (m.relation || '')].filter(Boolean).join(' · ');
+    const statusBadge = m.status && m.status !== '재적' ? `<span class="badge ${m.status === '새가족' ? 'green' : 'gray'}">${esc(m.status)}</span>` : '';
+    return `<li class="card mcard" data-id="${esc(m.id)}">
+      <div class="avatar ${m.gender === '여' ? 'f' : ''}">${esc(m.name.slice(0, 1))}</div>
+      <div class="info">
+        <div class="name">${esc(m.name)} ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''} ${statusBadge}</div>
+        <div class="sub">${esc(sub) || '&nbsp;'}</div>
+      </div>
+      <a class="callbtn ${m.phone ? '' : 'off'}" href="tel:${esc(digits(m.phone))}" aria-label="${esc(m.name)}에게 전화">${icon('phone')}</a>
+    </li>`;
+  }
+
+  function renderMemberList() {
+    const ul = $('#mlist');
+    if (!ul) return;
+    const rows = filteredMembers();
+    const hhCount = new Set(rows.map(m => m.householdId)).size;
+    $('#summary').textContent = `${rows.length}명 · ${hhCount}세대`;
+    if (!S.members.length) {
+      ul.innerHTML = `<li class="empty"><b>아직 등록된 교인이 없습니다</b>오른쪽 위 ‘가족 등록’으로 첫 가정을 입력해 보세요.</li>`;
+      return;
+    }
+    ul.innerHTML = rows.length ? rows.map(memberCard).join('') : `<li class="empty"><b>찾는 분이 없습니다</b>검색어나 필터를 바꿔 보세요.</li>`;
+    $$('.mcard', ul).forEach(li => li.addEventListener('click', e => {
+      if (e.target.closest('.callbtn')) return;
+      openMember(li.dataset.id);
+    }));
+  }
+
+  /* ====================== 교인 상세 ====================== */
+  function openMember(id) {
+    const m = mem(id);
+    if (!m) return;
+    openSheet({
+      title: m.name,
+      actions: `<button class="iconbtn" data-edit>${icon('edit')}<span>수정</span></button>`,
+      body: '',
+      onMount: el => { fillMember(el, id); $('[data-edit]', el).addEventListener('click', () => openMemberForm(id)); },
+      refresh: e => { if (mem(id)) fillMember(e.el, id); }
+    });
+  }
+
+  function visitsOf(m) {
+    return S.visits.filter(v => String(v.memberIds || '').split(',').includes(m.id) || (!v.memberIds && v.householdId === m.householdId))
+      .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  }
+
+  function fillMember(el, id) {
+    const m = mem(id);
+    const h = hh(m.householdId);
+    const addr = fullAddr(h);
+    const fam = h ? membersOf(h.id) : [m];
+    const vs = visitsOf(m);
+    const a = age(m.birth);
+    $('h3', el).textContent = m.name;
+    const mapHref = h && h.lat ? kakaoMap(m.name + ' 댁', h.lat, h.lng) : (addr ? kakaoSearch(h.address) : '');
+    $('.sheet-body', el).innerHTML = `
+      <div class="card hero">
+        <div class="avatar lg ${m.gender === '여' ? 'f' : ''}">${esc(m.name.slice(0, 1))}</div>
+        <div>
+          <div class="nm">${esc(m.name)}</div>
+          <div class="tags">
+            ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''}
+            ${m.baptism ? `<span class="badge ${m.baptism === '미세례' ? 'gray' : 'green'}">${esc(m.baptism)}</span>` : ''}
+            ${m.status ? `<span class="badge ${m.status === '재적' ? 'gray' : m.status === '새가족' ? 'green' : 'orange'}">${esc(m.status)}</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div class="quick">
+        <a class="q-call ${m.phone ? '' : 'off'}" href="tel:${esc(digits(m.phone))}">${icon('phone')}전화</a>
+        <a class="q-sms ${m.phone ? '' : 'off'}" href="sms:${esc(digits(m.phone))}">${icon('sms')}문자</a>
+        <a class="q-map ${mapHref ? '' : 'off'}" href="${esc(mapHref)}" target="_blank" rel="noopener">${icon('pin')}지도</a>
+      </div>
+
+      <div class="card rows">
+        <div class="row"><div class="k">휴대폰</div><div class="v">${m.phone ? `<a class="link" href="tel:${esc(digits(m.phone))}">${esc(fmtPhone(m.phone))}</a>` : '<span class="muted">-</span>'}</div></div>
+        ${h && h.homePhone ? `<div class="row"><div class="k">집전화</div><div class="v"><a class="link" href="tel:${esc(digits(h.homePhone))}">${esc(fmtPhone(h.homePhone))}</a></div></div>` : ''}
+        <div class="row"><div class="k">주소</div><div class="v">${addr ? `<a class="link" href="${esc(kakaoSearch(h.address))}" target="_blank" rel="noopener">${esc(addr)}</a><span class="hint">누르면 카카오맵이 열립니다</span>` : '<span class="muted">-</span>'}</div></div>
+        <div class="row"><div class="k">생년월일</div><div class="v">${m.birth ? `${esc(m.birth)}${a !== '' ? ` <span class="muted">(만 ${a}세)</span>` : ''}` : '<span class="muted">-</span>'}</div></div>
+        <div class="row"><div class="k">구역 · 목장</div><div class="v">${esc([m.district, m.group].filter(Boolean).join(' · ')) || '<span class="muted">-</span>'}</div></div>
+        <div class="row"><div class="k">등록일</div><div class="v">${esc(m.regDate) || '<span class="muted">-</span>'}</div></div>
+        ${m.memo ? `<div class="row"><div class="k">메모</div><div class="v" style="white-space:pre-wrap">${esc(m.memo)}</div></div>` : ''}
+      </div>
+
+      <h2 class="sec">${icon('home')} 가족 <span class="count">${fam.length}명</span><span class="grow"></span>
+        <button class="btn soft sm" data-fam>${icon('edit')} 가족 수정·추가</button></h2>
+      <div class="family">
+        ${fam.map(f => `<div class="card fam-item ${f.id === m.id ? 'me' : ''}" data-mid="${esc(f.id)}">
+          <span class="rel">${esc(f.relation || '')}</span>
+          <span class="nm">${esc(f.name)}</span>
+          ${f.office ? `<span class="badge">${esc(f.office)}</span>` : ''}
+          ${f.id !== m.id ? icon('right') : ''}
+        </div>`).join('')}
+      </div>
+
+      <h2 class="sec">${icon('cal')} 심방 · 상담 <span class="count">${vs.length}건</span><span class="grow"></span>
+        <button class="btn primary sm" data-newvisit>${icon('plus')} 심방 잡기</button></h2>
+      <div class="timeline">
+        ${vs.length ? vs.map(v => `<div class="card titem" data-vid="${esc(v.id)}">
+          <div class="top"><span class="date">${esc(fmtDate(v.date))}</span> ${v.time ? `<span class="muted">${esc(v.time)}</span>` : ''}
+            <span class="badge">${esc(v.type)}</span> ${statusBadge(v.status)}</div>
+          ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
+          ${v.prayer ? `<div class="prayer">${esc(v.prayer)}</div>` : ''}
+        </div>`).join('') : `<div class="card empty"><b>심방 기록이 없습니다</b>‘심방 잡기’로 약속을 잡아 보세요.</div>`}
+      </div>`;
+    $('[data-fam]', el).addEventListener('click', () => openFamilyForm(m.householdId));
+    $('[data-newvisit]', el).addEventListener('click', () => openVisitForm(null, { memberId: m.id }));
+    $$('[data-mid]', el).forEach(x => x.addEventListener('click', () => { if (x.dataset.mid !== m.id) openMember(x.dataset.mid); }));
+    $$('[data-vid]', el).forEach(x => x.addEventListener('click', () => openVisitForm(x.dataset.vid)));
+  }
+  const statusBadge = s => `<span class="badge ${s === '완료' ? 'green' : s === '취소' ? 'gray' : 'orange'}">${esc(s || '예정')}</span>`;
+
+  /* ====================== 2. 가족(세대) 등록·수정 ====================== */
+  const selectHtml = (name, arr, cur, blank = '선택') =>
+    `<select name="${name}"><option value="">${blank}</option>${arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}${cur && !arr.includes(cur) ? `<option selected>${esc(cur)}</option>` : ''}</select>`;
+
+  function personBlock(p, idx) {
+    return `<div class="person" data-pid="${esc(p.id || '')}">
+      <div class="person-head"><span class="badge">${idx + 1}</span><span class="grow">${esc(p.name || '새 가족')}</span>
+        <button type="button" class="btn danger sm" data-remove>${icon('trash')} 빼기</button></div>
+      <div class="person-fields" style="display:grid;gap:12px">
+        <div class="grid2">
+          <div class="field"><label>이름 <span class="req">*</span></label><input class="input" name="name" value="${esc(p.name)}" autocomplete="off"></div>
+          <div class="field"><label>관계</label>${selectHtml('relation', list('relations'), p.relation || (idx === 0 ? '세대주' : ''))}</div>
+        </div>
+        <div class="grid2">
+          <div class="field"><label>휴대폰</label><input class="input" name="phone" type="tel" inputmode="tel" value="${esc(p.phone)}" placeholder="010-0000-0000"></div>
+          <div class="field"><label>생년월일</label><input class="input" name="birth" inputmode="numeric" value="${esc(p.birth)}" placeholder="예: 19650302"></div>
+        </div>
+        <div class="grid3">
+          <div class="field"><label>성별</label>${selectHtml('gender', ['남', '여'], p.gender)}</div>
+          <div class="field"><label>직분</label>${selectHtml('office', list('offices'), p.office)}</div>
+          <div class="field"><label>세례</label>${selectHtml('baptism', list('baptisms'), p.baptism)}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function openFamilyForm(hid) {
+    const h = hid ? { ...hh(hid) } : { id: '', address: '', addressDetail: '', zip: '', homePhone: '', memo: '' };
+    const people = hid ? membersOf(hid).map(m => ({ ...m })) : [{}];
+    const first = people[0] || {};
+    const origDistrict = first.district || '';
+    const origGroup = first.group || '';
+    openSheet({
+      title: hid ? '가족 정보 수정' : '새 가족 등록',
+      body: `<form class="form" id="famForm" autocomplete="off">
+        <div class="card fieldset">
+          <div class="legend">${icon('home')} 집 정보</div>
+          <div class="field"><label>주소 (도로명)</label>
+            <div class="addr-line"><input class="input" name="address" value="${esc(h.address)}" placeholder="주소 찾기를 눌러 주세요"><button type="button" class="btn soft" data-addr>${icon('search')} 주소 찾기</button></div>
+            <input type="hidden" name="zip" value="${esc(h.zip)}">
+          </div>
+          <div class="field"><label>상세주소</label><input class="input" name="addressDetail" value="${esc(h.addressDetail)}" placeholder="동·호수"></div>
+          <div class="grid2">
+            <div class="field"><label>집전화</label><input class="input" name="homePhone" type="tel" value="${esc(h.homePhone)}"></div>
+            <div class="field"><label>구역</label>${selectHtml('district', list('districts'), origDistrict)}</div>
+          </div>
+          <div class="field"><label>목장 (소그룹)</label>${selectHtml('group', list('groups'), origGroup)}</div>
+          <div class="tip">구역·목장은 가족 모두에게 함께 적용됩니다. 한 분만 다르면 저장 후 그분 화면에서 따로 바꾸시면 됩니다.</div>
+        </div>
+        <div class="card fieldset">
+          <div class="legend">${icon('users')} 가족 구성원<span class="grow"></span></div>
+          <div id="people" style="display:grid;gap:12px">${people.map(personBlock).join('')}</div>
+          <button type="button" class="btn soft block" data-addp>${icon('plus')} 가족 한 명 더 추가</button>
+        </div>
+        <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 저장하기</button></div>
+      </form>`,
+      onMount: el => {
+        const form = $('#famForm', el);
+        const peopleEl = $('#people', el);
+        const bindPerson = p => {
+          $('[data-remove]', p).addEventListener('click', () => {
+            if (!p.dataset.pid) { p.remove(); renumber(); return; }
+            p.classList.toggle('removed');
+            $('[data-remove]', p).innerHTML = p.classList.contains('removed') ? '되살리기' : `${icon('trash')} 빼기`;
+          });
+          $('[name=name]', p).addEventListener('input', e => { $('.person-head .grow', p).textContent = e.target.value || '새 가족'; });
+        };
+        const renumber = () => $$('.person', peopleEl).forEach((p, i) => { $('.person-head .badge', p).textContent = i + 1; });
+        $$('.person', peopleEl).forEach(bindPerson);
+        $('[data-addp]', el).addEventListener('click', () => {
+          const n = $$('.person', peopleEl).length;
+          peopleEl.insertAdjacentHTML('beforeend', personBlock({}, n));
+          const p = peopleEl.lastElementChild;
+          bindPerson(p);
+          $('[name=name]', p).focus();
+        });
+        $('[data-addr]', el).addEventListener('click', () => findAddress(r => {
+          form.address.value = r.address; form.zip.value = r.zip;
+          form.addressDetail.focus();
+        }));
+        form.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          const blocks = $$('.person', peopleEl);
+          const keep = blocks.filter(b => !b.classList.contains('removed'));
+          const rows = keep.map(b => {
+            const o = {};
+            ['name', 'relation', 'phone', 'birth', 'gender', 'office', 'baptism'].forEach(k => { o[k] = $(`[name=${k}]`, b).value.trim(); });
+            o.id = b.dataset.pid || '';
+            return o;
+          }).filter(o => o.name);
+          if (!rows.length) { toast('가족 중 한 분 이상 이름을 입력해 주세요.'); return; }
+          const removeIds = blocks.filter(b => b.classList.contains('removed') && b.dataset.pid).map(b => b.dataset.pid);
+          if (removeIds.length && !confirm(`${removeIds.length}명을 교적에서 삭제합니다. 계속할까요?\n(이사·별세 등은 삭제 대신 '상태'를 바꾸는 것을 권합니다)`)) return;
+
+          const district = form.district.value, group = form.group.value;
+          const household = {
+            ...h,
+            id: h.id || uid('H'),
+            address: form.address.value.trim(),
+            addressDetail: form.addressDetail.value.trim(),
+            zip: form.zip.value,
+            homePhone: form.homePhone.value.trim()
+          };
+          if (household.address !== (hid ? hh(hid).address : '')) { household.lat = ''; household.lng = ''; }
+          const headRow = rows.find(r => r.relation === '세대주') || rows[0];
+          household.name = `${headRow.name} 가정`;
+          const memberRows = rows.map(r => {
+            const old = r.id ? mem(r.id) : null;
+            const out = { ...(old || {}), ...r, id: r.id || uid('M'), householdId: household.id, phone: fmtPhone(r.phone), birth: normDate(r.birth) };
+            if (!old) { out.status = '재적'; out.regDate = today(); out.district = district; out.group = group; }
+            else {
+              if (!old.district || old.district === origDistrict) out.district = district;
+              if (!old.group || old.group === origGroup) out.group = group;
+            }
+            return out;
+          });
+          const ops = [{ op: 'upsert', table: 'households', rows: [household] }, { op: 'upsert', table: 'members', rows: memberRows }];
+          if (removeIds.length) ops.push({ op: 'remove', table: 'members', ids: removeIds });
+          await run(() => batch(ops), '저장했습니다');
+          if (!hid) closeSheetThen(() => openMember(memberRows[0].id)); else closeSheet();
+        });
+      }
+    });
+  }
+
+  /* 개인 정보 수정 */
+  function openMemberForm(id) {
+    const m = mem(id);
+    const h = hh(m.householdId);
+    openSheet({
+      title: `${m.name} 정보 수정`,
+      body: `<form class="form" id="memForm" autocomplete="off">
+        <div class="card fieldset">
+          <div class="grid2">
+            <div class="field"><label>이름 <span class="req">*</span></label><input class="input" name="name" value="${esc(m.name)}"></div>
+            <div class="field"><label>관계</label>${selectHtml('relation', list('relations'), m.relation)}</div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>휴대폰</label><input class="input" name="phone" type="tel" value="${esc(m.phone)}"></div>
+            <div class="field"><label>생년월일</label><input class="input" name="birth" inputmode="numeric" value="${esc(m.birth)}" placeholder="예: 19650302"></div>
+          </div>
+          <div class="grid3">
+            <div class="field"><label>성별</label>${selectHtml('gender', ['남', '여'], m.gender)}</div>
+            <div class="field"><label>직분</label>${selectHtml('office', list('offices'), m.office)}</div>
+            <div class="field"><label>세례</label>${selectHtml('baptism', list('baptisms'), m.baptism)}</div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>구역</label>${selectHtml('district', list('districts'), m.district)}</div>
+            <div class="field"><label>목장</label>${selectHtml('group', list('groups'), m.group)}</div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>상태</label>${selectHtml('status', list('statuses'), m.status || '재적', '선택')}</div>
+            <div class="field"><label>등록일</label><input class="input" name="regDate" type="date" value="${esc(m.regDate)}"></div>
+          </div>
+          <div class="field"><label>메모</label><textarea name="memo" placeholder="직장, 건강, 특이사항 등">${esc(m.memo)}</textarea></div>
+          <div class="tip">주소는 가족이 함께 쓰므로 ‘가족 수정·추가’에서 바꿉니다. (현재: ${esc(fullAddr(h)) || '없음'})</div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn danger" data-del>${icon('trash')} 삭제</button>
+          <button type="submit" class="btn primary">${icon('check')} 저장하기</button>
+        </div>
+      </form>`,
+      onMount: el => {
+        const form = $('#memForm', el);
+        form.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          const fd = Object.fromEntries(new FormData(form));
+          if (!fd.name.trim()) { toast('이름을 입력해 주세요.'); return; }
+          const row = { ...m, ...fd, name: fd.name.trim(), phone: fmtPhone(fd.phone.trim()), birth: normDate(fd.birth) };
+          const ops = [{ op: 'upsert', table: 'members', rows: [row] }];
+          if (h && row.relation === '세대주') ops.push({ op: 'upsert', table: 'households', rows: [{ ...h, name: `${row.name} 가정` }] });
+          await run(() => batch(ops), '저장했습니다');
+          closeSheet();
+        });
+        $('[data-del]', el).addEventListener('click', async () => {
+          if (!confirm(`${m.name} 님을 교적에서 완전히 삭제할까요?\n이사·별세는 '상태'를 바꾸는 것을 권합니다.`)) return;
+          const ops = [{ op: 'remove', table: 'members', ids: [m.id] }];
+          if (h && membersOf(h.id).length === 1) ops.push({ op: 'remove', table: 'households', ids: [h.id] });
+          await run(() => batch(ops), '삭제했습니다');
+          closeAllSheets();
+        });
+      }
+    });
+  }
+
+  /* 도로명 주소 찾기 (카카오 우편번호 서비스, 키 필요 없음) */
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      if ($(`script[src="${src}"]`)) { res(); return; }
+      const s = document.createElement('script');
+      s.src = src; s.onload = res; s.onerror = () => { s.remove(); rej(new Error('load')); };
+      document.head.appendChild(s);
+    });
+  }
+  function findAddress(cb) {
+    loadScript('https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js').then(() => {
+      openSheet({
+        title: '도로명 주소 찾기',
+        body: '<div id="postcode-wrap"></div>',
+        onMount: el => {
+          const body = $('.sheet-body', el);
+          body.style.padding = '0'; body.style.maxWidth = 'none';
+          new window.daum.Postcode({
+            oncomplete: d => {
+              const r = { zip: d.zonecode, address: d.roadAddress || d.address };
+              closeSheetThen(() => cb(r));
+            },
+            width: '100%', height: '100%'
+          }).embed($('#postcode-wrap', el));
+        }
+      });
+    }).catch(() => toast('주소 검색을 불러오지 못했습니다. 직접 입력해 주세요.'));
+  }
+
+  /* ====================== 3. 심방·상담 (달력) ====================== */
+  function viewVisits(v) {
+    if (!S.cal) { const d = new Date(); S.cal = { y: d.getFullYear(), m: d.getMonth(), sel: today() }; }
+    const { y, m, sel } = S.cal;
+    const first = new Date(y, m, 1);
+    const start = new Date(y, m, 1 - first.getDay());
+    const byDate = {};
+    S.visits.forEach(x => { if (x.status !== '취소') (byDate[x.date] = byDate[x.date] || []).push(x); });
+    const cells = [];
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i);
+      if (i >= 35 && d.getMonth() !== m) break;
+      const key = ymd(d);
+      const dl = byDate[key] || [];
+      const dots = dl.slice(0, 3).map(x => `<i class="dot ${x.status === '완료' ? 'done' : ''}"></i>`).join('');
+      cells.push(`<button class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${key === today() ? 'today' : ''} ${key === sel ? 'sel' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''}" data-d="${key}">
+        <span class="n">${d.getDate()}</span><span class="dots">${dots}</span>${dl.length > 3 ? `<span class="more">+${dl.length - 3}</span>` : ''}</button>`);
+    }
+    const dayList = (byDate[sel] || []).concat(S.visits.filter(x => x.date === sel && x.status === '취소'))
+      .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    const upcoming = S.visits.filter(x => x.date > today() && x.status === '예정').length;
+    v.innerHTML = `
+      <div class="card cal">
+        <div class="cal-head">
+          <button class="iconbtn" data-mv="-1" aria-label="이전 달">${icon('left')}</button>
+          <h3>${y}년 ${m + 1}월</h3>
+          <button class="iconbtn" data-mv="1" aria-label="다음 달">${icon('right')}</button>
+        </div>
+        <div class="cal-grid">
+          ${DOW.map((d, i) => `<div class="cal-dow ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${d}</div>`).join('')}
+          ${cells.join('')}
+        </div>
+      </div>
+      <h2 class="sec">${esc(fmtDate(sel))} <span class="count">${dayList.length}건</span><span class="grow"></span>
+        ${sel !== today() ? `<button class="btn sm" data-today>오늘</button>` : ''}</h2>
+      <div class="btn-row" style="margin-bottom:12px">
+        <button class="btn primary" data-new>${icon('plus')} 심방 잡기</button>
+        <button class="btn soft" data-route ${dayList.length ? '' : 'disabled'}>${icon('map')} 이날 동선 보기</button>
+      </div>
+      <div class="vlist">
+        ${dayList.length ? dayList.map(visitCard).join('') : `<div class="card empty"><b>이날은 약속이 없습니다</b>다가오는 예정 심방 ${upcoming}건</div>`}
+      </div>`;
+    $$('[data-mv]', v).forEach(b => b.addEventListener('click', () => {
+      const d = new Date(S.cal.y, S.cal.m + Number(b.dataset.mv), 1);
+      S.cal.y = d.getFullYear(); S.cal.m = d.getMonth();
+      renderView();
+    }));
+    $$('[data-d]', v).forEach(b => b.addEventListener('click', () => {
+      const d = new Date(b.dataset.d + 'T00:00:00');
+      S.cal = { y: d.getFullYear(), m: d.getMonth(), sel: b.dataset.d };
+      renderView();
+    }));
+    $('[data-today]', v)?.addEventListener('click', () => { S.cal = null; renderView(); });
+    $('[data-new]', v).addEventListener('click', () => openVisitForm(null, { date: sel }));
+    $('[data-route]', v).addEventListener('click', () => { S.mapDate = sel; go('map'); });
+    bindVisitCards(v);
+  }
+
+  function visitTarget(x) {
+    const ids = String(x.memberIds || '').split(',').filter(Boolean);
+    const first = mem(ids[0]);
+    const phone = first?.phone || '';
+    return { first, phone, h: hh(x.householdId) };
+  }
+  function visitCard(x) {
+    const { phone, h } = visitTarget(x);
+    return `<div class="card vcard s-${esc(x.status || '예정')}">
+      <div class="vtop" data-open="${esc(x.id)}">
+        <div class="vtime">${esc(x.time || '--:--')}</div>
+        <div class="vmain">
+          <div class="vtitle">${esc(x.title)}</div>
+          <div class="vsub">${esc([x.type, x.place, h ? h.address : ''].filter(Boolean).join(' · '))}</div>
+        </div>
+        ${statusBadge(x.status)}
+      </div>
+      <div class="btn-row">
+        ${phone ? `<a class="btn sm" href="tel:${esc(digits(phone))}">${icon('phone')} 전화</a>` : ''}
+        ${x.status === '예정' ? `<button class="btn sm accent" data-open="${esc(x.id)}">${icon('edit')} 다녀와서 기록</button>` : `<button class="btn sm" data-open="${esc(x.id)}">${icon('edit')} 기록 보기</button>`}
+      </div>
+    </div>`;
+  }
+  function bindVisitCards(root) {
+    $$('[data-open]', root).forEach(b => b.addEventListener('click', () => openVisitForm(b.dataset.open)));
+  }
+
+  function openVisitForm(vid, preset = {}) {
+    const old = vid ? S.visits.find(x => x.id === vid) : null;
+    const v = old ? { ...old } : { id: '', date: preset.date || today(), time: '', type: list('visitTypes')[0] || '심방', place: '가정', pastor: '', status: '예정', note: '', prayer: '', memberIds: '', householdId: '' };
+    let target = null; // { member, scope: 'person' | 'family' }
+    if (old) {
+      const ids = String(old.memberIds || '').split(',').filter(Boolean);
+      const m = mem(ids[0]);
+      if (m) target = { member: m, scope: ids.length > 1 ? 'family' : 'person' };
+    } else if (preset.memberId) {
+      target = { member: mem(preset.memberId), scope: 'person' };
+    }
+
+    openSheet({
+      title: old ? (old.status === '완료' ? '심방 기록' : '심방 일정') : '심방 잡기',
+      body: `<form class="form" id="vForm" autocomplete="off">
+        <div class="card fieldset">
+          <div class="legend">${icon('users')} 누구를 만나나요?</div>
+          <div id="targetBox"></div>
+        </div>
+        <div class="card fieldset">
+          <div class="legend">${icon('cal')} 언제 · 어디서</div>
+          <div class="grid2">
+            <div class="field"><label>날짜 <span class="req">*</span></label><input class="input" type="date" name="date" value="${esc(v.date)}" required></div>
+            <div class="field"><label>시간</label><input class="input" type="time" name="time" value="${esc(v.time)}" step="600"></div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>구분</label>${selectHtml('type', list('visitTypes'), v.type)}</div>
+            <div class="field"><label>장소</label><input class="input" name="place" value="${esc(v.place)}" placeholder="가정 / 병원 / 교회"></div>
+          </div>
+          <div class="field"><label>담당</label><input class="input" name="pastor" value="${esc(v.pastor)}" placeholder="예: 담임목사, ○○전도사"></div>
+        </div>
+        <div class="card fieldset">
+          <div class="legend">${icon('edit')} 다녀온 뒤 기록</div>
+          <div class="field"><label>상태</label>
+            <div class="seg">${['예정', '완료', '취소'].map(s => `<label><input type="radio" name="status" value="${s}" ${v.status === s ? 'checked' : ''}><span>${s}</span></label>`).join('')}</div>
+          </div>
+          <div class="field"><label>심방 기록</label><textarea name="note" placeholder="나눈 말씀, 가정 형편, 다음에 챙길 일">${esc(v.note)}</textarea></div>
+          <div class="field"><label>기도제목</label><textarea name="prayer" placeholder="한 줄에 하나씩 적으면 보기 좋습니다">${esc(v.prayer)}</textarea></div>
+        </div>
+        <div class="form-actions">
+          ${old ? `<button type="button" class="btn danger" data-del>${icon('trash')} 삭제</button>` : ''}
+          <button type="submit" class="btn primary">${icon('check')} 저장하기</button>
+        </div>
+      </form>`,
+      onMount: el => {
+        const form = $('#vForm', el);
+        const box = $('#targetBox', el);
+        const drawTarget = () => {
+          if (target && target.member) {
+            const m = target.member;
+            const famN = membersOf(m.householdId).length;
+            box.innerHTML = `
+              <div class="picked"><div class="avatar ${m.gender === '여' ? 'f' : ''}">${esc(m.name[0])}</div><b>${esc(m.name)} <span class="muted" style="font-weight:600;font-size:.9rem">${esc(m.office || '')}</span></b>
+                <button type="button" class="btn sm" data-change>바꾸기</button></div>
+              <div class="seg" style="margin-top:10px">
+                <label><input type="radio" name="scope" value="person" ${target.scope === 'person' ? 'checked' : ''}><span>이분만</span></label>
+                <label><input type="radio" name="scope" value="family" ${target.scope === 'family' ? 'checked' : ''}><span>가정 전체 (${famN}명)</span></label>
+              </div>`;
+            $('[data-change]', box).addEventListener('click', () => { target = null; drawTarget(); $('input', box).focus(); });
+            $$('[name=scope]', box).forEach(r => r.addEventListener('change', () => { target.scope = r.value; }));
+          } else {
+            box.innerHTML = `<div class="search" style="margin:0">${icon('search')}<input class="input" placeholder="이름이나 초성으로 찾기" data-find></div><div class="pick-list" data-picks></div>`;
+            const inp = $('[data-find]', box), picks = $('[data-picks]', box);
+            inp.addEventListener('input', () => {
+              const q = inp.value.trim().replace(/\s/g, '');
+              if (!q) { picks.innerHTML = ''; return; }
+              const cho = isChoQuery(q);
+              const found = S.members.filter(m => !INACTIVE.includes(m.status) && (cho ? chosung(m.name).includes(q) : m.name.includes(q))).slice(0, 8);
+              picks.innerHTML = found.length ? found.map(m => `<button type="button" data-pick="${esc(m.id)}"><b>${esc(m.name)}</b><span class="muted">${esc([m.office, m.district, hh(m.householdId)?.address].filter(Boolean).join(' · '))}</span></button>`).join('') : '<div class="muted" style="padding:8px">찾는 분이 없습니다</div>';
+              $$('[data-pick]', picks).forEach(b => b.addEventListener('click', () => { target = { member: mem(b.dataset.pick), scope: 'person' }; drawTarget(); }));
+            });
+          }
+        };
+        drawTarget();
+
+        form.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          if (!target || !target.member) { toast('만날 분을 먼저 선택해 주세요.'); return; }
+          const fd = Object.fromEntries(new FormData(form));
+          const m = target.member;
+          const fam = membersOf(m.householdId);
+          const family = target.scope === 'family' && fam.length > 1;
+          const row = {
+            ...v,
+            id: v.id || uid('V'),
+            date: fd.date, time: fd.time, type: fd.type, place: fd.place.trim(), pastor: fd.pastor.trim(),
+            status: fd.status || '예정', note: fd.note.trim(), prayer: fd.prayer.trim(),
+            householdId: m.householdId,
+            memberIds: family ? fam.map(x => x.id).join(',') : m.id,
+            title: family ? `${(headOf(m.householdId) || m).name} 가정` : m.name
+          };
+          await run(() => batch([{ op: 'upsert', table: 'visits', rows: [row] }]), row.status === '완료' ? '기록을 교적에 남겼습니다' : '일정을 저장했습니다');
+          const d = new Date(row.date + 'T00:00:00');
+          S.cal = { y: d.getFullYear(), m: d.getMonth(), sel: row.date };
+          renderView();
+          closeSheet();
+        });
+        $('[data-del]', el)?.addEventListener('click', async () => {
+          if (!confirm('이 심방 기록을 삭제할까요?')) return;
+          await run(() => batch([{ op: 'remove', table: 'visits', ids: [v.id] }]), '삭제했습니다');
+          closeSheet();
+        });
+      }
+    });
+  }
+
+  /* ====================== 5. 그날 동선 지도 ====================== */
+  let leafletMap = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve();
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+    document.head.appendChild(css);
+    return loadScript('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js');
+  }
+  const distKm = (a, b) => {
+    const R = 6371, toR = x => x * Math.PI / 180;
+    const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(toR(a.lat)) * Math.cos(toR(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(s));
+  };
+  function nearestOrder(stops, start) {
+    const rest = stops.slice();
+    const out = [];
+    let cur = start;
+    if (!cur) { cur = rest.shift(); out.push(cur); }
+    while (rest.length) {
+      let bi = 0, bd = Infinity;
+      rest.forEach((s, i) => { const d = distKm(cur, s); if (d < bd) { bd = d; bi = i; } });
+      cur = rest.splice(bi, 1)[0];
+      out.push(cur);
+    }
+    return out;
+  }
+
+  function viewMap(v) {
+    const dayVisits = S.visits.filter(x => x.date === S.mapDate && x.status !== '취소');
+    const withPos = [], noPos = [];
+    dayVisits.forEach(x => {
+      const h = hh(x.householdId);
+      if (h && h.lat && h.lng) withPos.push({ v: x, h, lat: Number(h.lat), lng: Number(h.lng) });
+      else noPos.push(x);
+    });
+    const start = S.settings.churchLat ? { lat: Number(S.settings.churchLat), lng: Number(S.settings.churchLng), start: true } : null;
+    const ordered = S.mapOrder === 'near'
+      ? nearestOrder(withPos, start)
+      : withPos.slice().sort((a, b) => (a.v.time || '99').localeCompare(b.v.time || '99'));
+    let total = 0, prev = start;
+    const legs = ordered.map(s => { const d = prev ? distKm(prev, s) : 0; total += d; prev = s; return d; });
+
+    v.innerHTML = `
+      <div class="map-bar">
+        <button class="iconbtn" data-day="-1" aria-label="전날">${icon('left')}</button>
+        <input class="input" type="date" value="${esc(S.mapDate)}" data-date>
+        <button class="iconbtn" data-day="1" aria-label="다음날">${icon('right')}</button>
+      </div>
+      <div class="seg" style="margin-bottom:12px">
+        <label><input type="radio" name="ord" value="near" ${S.mapOrder === 'near' ? 'checked' : ''}><span>가까운 순 동선</span></label>
+        <label><input type="radio" name="ord" value="time" ${S.mapOrder === 'time' ? 'checked' : ''}><span>약속 시간 순</span></label>
+      </div>
+      <div id="map"></div>
+      <h2 class="sec">${esc(fmtDate(S.mapDate))} <span class="count">${dayVisits.length}곳${ordered.length ? ` · 직선거리 약 ${total.toFixed(1)}km` : ''}</span></h2>
+      <div class="stops">
+        ${start ? `<div class="card stop"><div class="num start">${icon('cross')}</div><div class="body"><div class="t">출발 · ${esc(S.settings.churchName)}</div><div class="a">${esc(S.settings.churchAddress)}</div></div></div>` : ''}
+        ${ordered.map((s, i) => `<div class="card stop">
+          <div class="num">${i + 1}</div>
+          <div class="body" data-open="${esc(s.v.id)}" style="cursor:pointer">
+            <div class="t">${esc(s.v.title)} ${s.v.time ? `<span class="muted" style="font-weight:600">${esc(s.v.time)}</span>` : ''}</div>
+            <div class="a">${esc(fullAddr(s.h))}</div>
+            ${legs[i] ? `<div class="km">앞 장소에서 약 ${legs[i].toFixed(1)}km</div>` : ''}
+          </div>
+          <a class="navbtn" href="${esc(kakaoTo(s.v.title, s.lat, s.lng))}" target="_blank" rel="noopener">${icon('nav')} 길안내</a>
+        </div>`).join('')}
+        ${!dayVisits.length ? `<div class="card empty"><b>이날 잡힌 심방이 없습니다</b>‘심방’ 화면에서 약속을 먼저 잡아 주세요.</div>` : ''}
+      </div>
+      ${noPos.length ? `<div class="notice">주소 좌표가 없는 곳 ${noPos.length}곳: ${noPos.map(x => esc(x.title)).join(', ')}<br><span style="font-weight:500">가족 정보에서 도로명 주소를 입력하면 자동으로 지도에 표시됩니다.</span></div>` : ''}
+      ${!start ? `<div class="notice">‘설정’에서 교회 주소를 넣으면 교회에서 출발하는 동선으로 계산합니다.</div>` : ''}`;
+
+    $('[data-date]', v).addEventListener('change', e => { S.mapDate = e.target.value || today(); renderView(); });
+    $$('[data-day]', v).forEach(b => b.addEventListener('click', () => {
+      const d = new Date(S.mapDate + 'T00:00:00'); d.setDate(d.getDate() + Number(b.dataset.day));
+      S.mapDate = ymd(d); renderView();
+    }));
+    $$('[name=ord]', v).forEach(r => r.addEventListener('change', () => { S.mapOrder = r.value; renderView(); }));
+    bindVisitCards(v);
+
+    loadLeaflet().then(() => {
+      const box = $('#map');
+      if (!box || !window.L) return;
+      if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+      const L = window.L;
+      leafletMap = L.map(box, { zoomControl: true, attributionControl: true });
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(leafletMap);
+      const pts = [];
+      if (start) {
+        L.marker([start.lat, start.lng], { icon: L.divIcon({ className: '', html: `<div class="pin start"><b>⛪</b></div>`, iconSize: [38, 38], iconAnchor: [19, 38] }) })
+          .addTo(leafletMap).bindPopup(esc(S.settings.churchName));
+        pts.push([start.lat, start.lng]);
+      }
+      ordered.forEach((s, i) => {
+        L.marker([s.lat, s.lng], { icon: L.divIcon({ className: '', html: `<div class="pin"><b>${i + 1}</b></div>`, iconSize: [38, 38], iconAnchor: [19, 38] }) })
+          .addTo(leafletMap).bindPopup(`<b>${i + 1}. ${esc(s.v.title)}</b><br>${esc(s.v.time || '')} ${esc(fullAddr(s.h))}<br><a href="${esc(kakaoTo(s.v.title, s.lat, s.lng))}" target="_blank" rel="noopener">카카오맵 길안내</a>`);
+        pts.push([s.lat, s.lng]);
+      });
+      if (pts.length > 1) L.polyline(pts, { color: '#24477a', weight: 4, opacity: .7, dashArray: '8 8' }).addTo(leafletMap);
+      if (pts.length) leafletMap.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+      else leafletMap.setView([36.3, 127.8], 7);
+    }).catch(() => {
+      const box = $('#map');
+      if (box) box.innerHTML = '<div class="empty"><b>지도를 불러오지 못했습니다</b>아래 목록의 ‘길안내’는 그대로 쓰실 수 있습니다.</div>';
+    });
+  }
+
+  /* ====================== 설정 ====================== */
+  function viewSettings(v) {
+    const s = S.settings;
+    const ta = (k, label, tip) => `<div class="field"><label>${label}</label><textarea name="${k}">${esc(s[k])}</textarea>${tip ? `<div class="tip">${tip}</div>` : ''}</div>`;
+    const groupCounts = list('groups').map(g => `${esc(g)} ${S.members.filter(m => m.group === g && !INACTIVE.includes(m.status)).length}명`).join(' · ');
+    v.innerHTML = `
+      ${DEMO ? `<div class="card fieldset" style="margin-bottom:16px;background:#fff8e1">
+        <div class="legend">지금은 데모 모드입니다</div>
+        <div>화면에 보이는 교인은 모두 <b>가상 데이터</b>이며, 이 기기 안에만 저장됩니다. 실제로 쓰시려면 README 안내대로 구글 시트를 연결하고 <b>config.js</b>에 주소를 넣어 주세요.</div>
+        <button class="btn" data-reset>${icon('refresh')} 데모 데이터 처음으로</button>
+      </div>` : ''}
+      <form class="form settings-list" id="setForm">
+        <div class="card fieldset">
+          <div class="legend">${icon('cross')} 교회 정보</div>
+          <div class="field"><label>교회 이름</label><input class="input" name="churchName" value="${esc(s.churchName)}"></div>
+          <div class="field"><label>교회 주소 (동선 출발점)</label>
+            <div class="addr-line"><input class="input" name="churchAddress" value="${esc(s.churchAddress)}"><button type="button" class="btn soft" data-addr>${icon('search')} 찾기</button></div>
+            <div class="tip">${s.churchLat ? '지도 좌표 확인됨' : '저장하면 지도 좌표를 자동으로 찾습니다'}</div>
+          </div>
+        </div>
+        <div class="card fieldset">
+          <div class="legend">${icon('sliders')} 선택 목록 <span class="tip">(쉼표로 구분)</span></div>
+          ${ta('offices', '직분')}
+          ${ta('baptisms', '세례')}
+          ${ta('districts', '구역')}
+          ${ta('groups', '목장 (소그룹)', `현재 인원: ${groupCounts || '-'}`)}
+          ${ta('visitTypes', '심방 구분')}
+          ${ta('relations', '가족 관계')}
+          ${ta('statuses', '교인 상태', '‘전출’, ‘별세’는 기본 명단에서 숨겨집니다')}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 설정 저장</button></div>
+      </form>
+      <div class="btn-row" style="margin-top:8px">
+        <button class="btn" data-reload>${icon('refresh')} 새로 불러오기</button>
+        ${DEMO ? '' : `<button class="btn danger" data-logout>${icon('logout')} 로그아웃</button>`}
+      </div>
+      <p class="tip" style="text-align:center;margin-top:24px">교적부 · 데이터는 교회 구글 시트에만 저장됩니다</p>`;
+    const form = $('#setForm', v);
+    $('[data-addr]', v).addEventListener('click', () => findAddress(r => { form.churchAddress.value = r.address; }));
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const fd = Object.fromEntries(new FormData(form));
+      Object.keys(fd).forEach(k => { fd[k] = k === 'churchName' || k === 'churchAddress' ? fd[k].trim() : fd[k].split(/[,\n]/).map(x => x.trim()).filter(Boolean).join(','); });
+      if (fd.churchAddress !== s.churchAddress) { fd.churchLat = ''; fd.churchLng = ''; }
+      const saved = await run(() => API.call('saveSettings', { settings: fd }), '설정을 저장했습니다');
+      S.settings = { ...DEFAULT_SETTINGS, ...saved };
+      renderShell();
+    });
+    $('[data-reset]', v)?.addEventListener('click', async () => {
+      if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
+      Demo.reset();
+      await load();
+      toast('데모 데이터를 초기화했습니다');
+    });
+    $('[data-reload]', v).addEventListener('click', async () => { await load(); toast('최신 데이터로 불러왔습니다'); });
+    $('[data-logout]', v)?.addEventListener('click', () => { if (confirm('로그아웃할까요?')) logout(); });
+  }
+
+  /* ====================== 로그인 · 시작 ====================== */
+  function showLogin(msg = '') {
+    $('#root').innerHTML = `
+      <div class="login"><form class="card" id="loginForm">
+        <div class="logo">${icon('users')}</div>
+        <h1>${esc(CFG.CHURCH_NAME || '교적부')}</h1>
+        <p>교적부에 들어가려면 비밀번호를 입력하세요</p>
+        <input class="input" type="password" name="pw" placeholder="비밀번호" autocomplete="current-password" required>
+        <div class="err">${esc(msg)}</div>
+        <button class="btn primary block" type="submit">들어가기</button>
+      </form></div>`;
+    const f = $('#loginForm');
+    f.pw.focus();
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      busy(true);
+      try {
+        const r = await API.call('login', { password: f.pw.value });
+        S.token = r.token;
+        store.set('gj_token', r.token);
+        await load();
+      } catch (err) {
+        $('.err', f).textContent = err.message;
+      } finally { busy(false); }
+    });
+  }
+
+  function logout(silent) {
+    if (!silent && S.token) API.call('logout').catch(() => {});
+    S.token = null;
+    store.del('gj_token');
+    S.households = []; S.members = []; S.visits = [];
+    while (stack.length) popSheet();
+    showLogin(silent ? '로그인 시간이 지났습니다. 다시 로그인해 주세요.' : '');
+  }
+
+  async function load() {
+    busy(true);
+    try {
+      const d = await API.call('bootstrap');
+      S.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
+      Object.keys(S.settings).forEach(k => { if (S.settings[k] === '' && DEFAULT_SETTINGS[k] && /s$/.test(k)) S.settings[k] = DEFAULT_SETTINGS[k]; });
+      S.households = d.households || [];
+      S.members = d.members || [];
+      S.visits = d.visits || [];
+      renderShell();
+    } catch (e) {
+      if (S.token || DEMO) $('#root').innerHTML = `<div class="empty" style="padding-top:30vh"><b>데이터를 불러오지 못했습니다</b>${esc(e.message)}<br><br><button class="btn primary" onclick="location.reload()">다시 시도</button></div>`;
+    } finally { busy(false); }
+  }
+
+  function start() {
+    if (DEMO || S.token) load(); else showLogin();
+  }
+  start();
+})();
