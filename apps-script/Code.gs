@@ -37,17 +37,26 @@ const TABLES = {
       ['id', '심방ID'], ['date', '날짜'], ['time', '시간'], ['type', '구분'],
       ['householdId', '세대ID'], ['memberIds', '대상교인ID'], ['title', '대상'],
       ['place', '장소'], ['pastor', '담당'], ['status', '상태'], ['note', '기록'],
-      ['prayer', '기도제목'], ['calEventId', '캘린더ID'], ['updated', '수정일시']
+      ['prayer', '기도제목'], ['calEventId', '캘린더ID'], ['owner', '작성자'], ['updated', '수정일시']
     ]
   },
   notes: {
     sheet: '메모',
     cols: [
       ['id', '메모ID'], ['date', '날짜'], ['kind', '구분'], ['text', '내용'],
-      ['done', '완료'], ['pinned', '고정'], ['updated', '수정일시']
+      ['done', '완료'], ['pinned', '고정'], ['owner', '작성자'], ['updated', '수정일시']
+    ]
+  },
+  users: {
+    sheet: '사용자',
+    cols: [
+      ['id', '사용자ID'], ['loginId', '아이디'], ['name', '이름'], ['role', '권한'],
+      ['pwHash', '비밀번호(암호화)'], ['active', '사용'], ['updated', '수정일시']
     ]
   }
 };
+// 권한: admin(관리자) · staff(교역자) · viewer(보기 전용)
+const OWNER = { id: 'owner', loginId: '', role: 'admin' };
 
 const SETTINGS_SHEET = '설정';
 const SETTINGS = [
@@ -116,14 +125,17 @@ function doPost(e) {
   }
   try {
     const action = req.action;
-    if (action === 'login') return json_({ ok: true, data: login_(req.password) });
+    if (action === 'login') return json_({ ok: true, data: login_(req.loginId, req.password) });
     if (action === 'groups' && validGroupsKey_(req.key)) return json_({ ok: true, data: groups_() });
-    if (!validToken_(req.token)) return json_({ ok: false, error: 'AUTH' });
+    const me = session_(req.token);
+    if (!me) return json_({ ok: false, error: 'AUTH' });
 
     switch (action) {
-      case 'bootstrap': return json_({ ok: true, data: bootstrap_() });
-      case 'batch': return json_({ ok: true, data: withLock_(function () { return batch_(req.ops || []); }) });
-      case 'saveSettings': return json_({ ok: true, data: withLock_(function () { return saveSettings_(req.settings || {}); }) });
+      case 'bootstrap': return json_({ ok: true, data: bootstrap_(me) });
+      case 'batch': return json_({ ok: true, data: withLock_(function () { return batch_(req.ops || [], me); }) });
+      case 'saveSettings': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveSettings_(req.settings || {}); }) });
+      case 'saveUser': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveUser_(req.user || {}); }) });
+      case 'changePassword': return json_({ ok: true, data: withLock_(function () { return changePassword_(me, req.oldPassword, req.newPassword); }) });
       case 'geocode': return json_({ ok: true, data: geocode_(req.address) });
       case 'groups': return json_({ ok: true, data: groups_() });
       case 'logout': CacheService.getScriptCache().remove('tk_' + req.token); return json_({ ok: true, data: true });
@@ -146,26 +158,98 @@ function withLock_(fn) {
 
 /* ---------------- 로그인 ---------------- */
 
-function login_(password) {
+function hash_(loginId, password) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'gyojeok|' + String(loginId).toLowerCase() + '|' + String(password), Utilities.Charset.UTF_8);
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+function ownerName_() {
+  return PropertiesService.getScriptProperties().getProperty('OWNER_NAME') || '담임목사';
+}
+
+function login_(loginId, password) {
   const cache = CacheService.getScriptCache();
   const fails = Number(cache.get('login_fails') || 0);
   if (fails >= 10) throw new Error('로그인 시도가 너무 많습니다. 10분 뒤에 다시 시도해 주세요.');
-  const real = PropertiesService.getScriptProperties().getProperty('APP_PASSWORD');
-  if (!real) throw new Error('서버에 비밀번호(APP_PASSWORD)가 설정되지 않았습니다.');
-  if (String(password || '') !== real) {
+  const id = String(loginId || '').trim().toLowerCase();
+  let me = null;
+  if (!id) {
+    // 아이디 없이 비밀번호만: 관리자(담임) 계정
+    const real = PropertiesService.getScriptProperties().getProperty('APP_PASSWORD');
+    if (!real) throw new Error('서버에 비밀번호(APP_PASSWORD)가 설정되지 않았습니다.');
+    if (String(password || '') === real) me = { id: OWNER.id, name: ownerName_(), role: 'admin' };
+  } else {
+    const u = readTable_('users').filter(function (x) { return String(x.loginId).toLowerCase() === id; })[0];
+    if (u && u.active !== '0' && u.pwHash && u.pwHash === hash_(id, password)) me = { id: u.id, name: u.name, role: u.role || 'viewer' };
+  }
+  if (!me) {
     cache.put('login_fails', String(fails + 1), 600);
-    throw new Error('비밀번호가 맞지 않습니다.');
+    throw new Error(id ? '아이디 또는 비밀번호가 맞지 않습니다.' : '비밀번호가 맞지 않습니다.');
   }
   const token = Utilities.getUuid().replace(/-/g, '');
-  cache.put('tk_' + token, '1', 21600); // 6시간
-  return { token: token };
+  cache.put('tk_' + token, JSON.stringify(me), 21600); // 6시간
+  return { token: token, me: me };
 }
 
-function validToken_(token) {
-  if (!token) return false;
+function session_(token) {
+  if (!token) return null;
   const cache = CacheService.getScriptCache();
-  if (!cache.get('tk_' + token)) return false;
-  cache.put('tk_' + token, '1', 21600); // 사용할 때마다 연장
+  const v = cache.get('tk_' + token);
+  if (!v) return null;
+  cache.put('tk_' + token, v, 21600); // 사용할 때마다 연장
+  let me;
+  try { me = JSON.parse(v); } catch (e) { me = null; }
+  if (!me || !me.id) me = { id: OWNER.id, name: ownerName_(), role: 'admin' };   // 예전 방식 토큰
+  if (me.id !== OWNER.id) {
+    // 사용 중지·권한 변경을 바로 반영
+    const u = readTable_('users').filter(function (x) { return x.id === me.id; })[0];
+    if (!u || u.active === '0') { cache.remove('tk_' + token); return null; }
+    me = { id: u.id, name: u.name, role: u.role || 'viewer' };
+  }
+  return me;
+}
+
+function need_(me, role) {
+  const rank = { viewer: 0, staff: 1, admin: 2 };
+  if ((rank[me.role] || 0) < rank[role]) throw new Error('이 일을 할 권한이 없습니다.');
+}
+
+// 작성자 확인: 비어 있으면 담임(owner) 것으로 본다
+function ownerOf_(row) { return row && row.owner ? row.owner : OWNER.id; }
+
+function saveUser_(u) {
+  const loginId = String(u.loginId || '').trim().toLowerCase();
+  if (!u.name || !loginId) throw new Error('이름과 아이디를 적어 주세요.');
+  if (!/^[a-z0-9._-]{2,20}$/.test(loginId)) throw new Error('아이디는 영문 소문자·숫자 2~20자로 적어 주세요.');
+  const all = readTable_('users');
+  if (all.some(function (x) { return String(x.loginId).toLowerCase() === loginId && x.id !== u.id; })) throw new Error('이미 쓰는 아이디입니다.');
+  const cur = all.filter(function (x) { return x.id === u.id; })[0] || {};
+  const row = {
+    id: u.id || ('U' + Utilities.getUuid().slice(0, 8)),
+    loginId: loginId, name: String(u.name).trim(),
+    role: ['admin', 'staff', 'viewer'].indexOf(u.role) >= 0 ? u.role : 'staff',
+    active: u.active === '0' ? '0' : '1',
+    pwHash: u.password ? hash_(loginId, u.password) : (cur.loginId && String(cur.loginId).toLowerCase() !== loginId ? '' : cur.pwHash || '')
+  };
+  if (!row.pwHash) throw new Error('처음 등록하거나 아이디를 바꿀 때는 비밀번호를 정해 주세요.');
+  if (u.password && String(u.password).length < 4) throw new Error('비밀번호는 4자 이상으로 정해 주세요.');
+  const saved = upsert_('users', [row])[0];
+  return publicUser_(saved);
+}
+
+function publicUser_(u) { return { id: u.id, loginId: u.loginId, name: u.name, role: u.role, active: u.active }; }
+
+function changePassword_(me, oldPw, newPw) {
+  if (!newPw || String(newPw).length < 4) throw new Error('새 비밀번호는 4자 이상으로 정해 주세요.');
+  if (me.id === OWNER.id) {
+    const props = PropertiesService.getScriptProperties();
+    if (String(oldPw) !== props.getProperty('APP_PASSWORD')) throw new Error('지금 비밀번호가 맞지 않습니다.');
+    props.setProperty('APP_PASSWORD', String(newPw));
+    return true;
+  }
+  const u = readTable_('users').filter(function (x) { return x.id === me.id; })[0];
+  if (!u || u.pwHash !== hash_(u.loginId, oldPw)) throw new Error('지금 비밀번호가 맞지 않습니다.');
+  upsert_('users', [{ id: u.id, pwHash: hash_(u.loginId, newPw) }]);
   return true;
 }
 
@@ -196,12 +280,20 @@ function headerMap_(sh, table) {
   const lastCol = Math.max(sh.getLastColumn(), 1);
   const headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
   const map = {};
+  let width = lastCol;
   TABLES[table].cols.forEach(function (c) {
     const idx = headers.indexOf(c[1]);
     if (idx >= 0) map[c[0]] = idx;
   });
   if (map.id === undefined) throw new Error("'" + TABLES[table].sheet + "' 시트 첫 줄 머리글이 바뀌었습니다.");
-  return { map: map, width: lastCol };
+  TABLES[table].cols.forEach(function (c) {
+    if (map[c[0]] !== undefined) return;
+    sh.getRange(1, width + 1).setValue(c[1]).setFontWeight('bold').setBackground('#e8eef7');
+    sh.getRange(1, width + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+    map[c[0]] = width;
+    width++;
+  });
+  return { map: map, width: width };
 }
 
 function readTable_(table) {
@@ -230,21 +322,49 @@ function readSettings_() {
   return out;
 }
 
-function bootstrap_() {
+function bootstrap_(me) {
+  const users = readTable_('users');
+  const names = {};
+  names[OWNER.id] = ownerName_();
+  users.forEach(function (u) { names[u.id] = u.name; });
+  // 심방: 본인 것 (관리자는 전체), 메모: 본인 것만 (관리자도 남의 메모는 못 봄)
+  const visits = readTable_('visits').filter(function (v) { return me.role === 'admin' || ownerOf_(v) === me.id; })
+    .map(function (v) { v.ownerName = names[ownerOf_(v)] || ''; return v; });
+  const notes = readTable_('notes').filter(function (n) { return ownerOf_(n) === me.id; });
   return {
+    me: me,
     settings: readSettings_(),
     households: readTable_('households'),
     members: readTable_('members'),
-    visits: readTable_('visits'),
-    notes: readTable_('notes')
+    visits: visits,
+    notes: notes,
+    users: me.role === 'admin' ? [publicUser_({ id: OWNER.id, loginId: '', name: ownerName_(), role: 'admin', active: '1' })].concat(users.map(publicUser_)) : []
   };
 }
 
 /* ---------------- 쓰기 ---------------- */
 
-function batch_(ops) {
+function batch_(ops, me) {
   const out = { households: [], members: [], visits: [], notes: [] };
   ops.forEach(function (op) {
+    if (['households', 'members', 'visits', 'notes'].indexOf(op.table) < 0) throw new Error('이 표는 바꿀 수 없습니다: ' + op.table);
+    if (op.table === 'households' || op.table === 'members') need_(me, 'staff');
+    if (op.table === 'visits' || op.table === 'notes') {
+      // 남의 심방은 관리자만, 남의 메모는 아무도 고칠 수 없음
+      const cur = {};
+      readTable_(op.table).forEach(function (r) { cur[r.id] = r; });
+      const ids = op.op === 'remove' ? (op.ids || []) : (op.rows || []).map(function (r) { return r.id; });
+      ids.forEach(function (id) {
+        if (!cur[id]) return;
+        const owner = ownerOf_(cur[id]);
+        if (owner !== me.id && !(op.table === 'visits' && me.role === 'admin')) throw new Error('다른 사람의 ' + (op.table === 'notes' ? '메모는' : '심방은') + ' 고칠 수 없습니다.');
+      });
+      if (op.op === 'upsert') op.rows = (op.rows || []).map(function (r) {
+        r.owner = cur[r.id] ? ownerOf_(cur[r.id]) : me.id;
+        delete r.ownerName;
+        return r;
+      });
+    }
     if (op.op === 'upsert') {
       let rows = op.rows || [];
       if (op.table === 'households') rows = rows.map(fillCoords_);

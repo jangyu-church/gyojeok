@@ -129,12 +129,19 @@
     token: store.get('gj_token'),
     settings: { ...DEFAULT_SETTINGS },
     households: [], members: [], visits: [], notes: [], notesOk: false,
+    me: { id: 'owner', name: '관리자', role: 'admin' }, users: [], visitScope: 'mine',
     view: 'home',
     filter: { q: '', district: '', group: '', office: '', status: 'active' },
     cal: null,
     mapDate: today(),
     mapOrder: 'near'
   };
+  const ROLES = { admin: '관리자', staff: '교역자', viewer: '보기 전용' };
+  const isAdmin = () => S.me.role === 'admin';
+  const canEdit = () => S.me.role === 'admin' || S.me.role === 'staff';
+  const ownerOf = r => (r && r.owner) || 'owner';
+  // 지금 보이는 심방: 내 것 (관리자는 '전체 교역자'를 고르면 모두)
+  const myVisits = () => S.visits.filter(v => (isAdmin() && S.visitScope === 'all') || ownerOf(v) === S.me.id);
   const list = k => String(S.settings[k] || DEFAULT_SETTINGS[k] || '').split(',').map(s => s.trim()).filter(Boolean);
   const hh = id => S.households.find(h => h.id === id);
   const mem = id => S.members.find(m => m.id === id);
@@ -212,8 +219,20 @@
       switch (action) {
         case 'login': return { token: 'demo' };
         case 'logout': return true;
-        case 'bootstrap': return db;
+        case 'bootstrap': return { ...db, me: { id: 'owner', name: '관리자(데모)', role: 'admin' }, users: db.users || [{ id: 'owner', loginId: '', name: '관리자(데모)', role: 'admin', active: '1' }] };
         case 'geocode': return null;
+        case 'saveUser': {
+          db.users = db.users || [{ id: 'owner', loginId: '', name: '관리자(데모)', role: 'admin', active: '1' }];
+          const u = { ...p.user, loginId: String(p.user.loginId || '').toLowerCase() };
+          if (!u.name || !u.loginId) throw new Error('이름과 아이디를 적어 주세요.');
+          if (db.users.some(x => x.loginId === u.loginId && x.id !== u.id)) throw new Error('이미 쓰는 아이디입니다.');
+          if (!u.id && !u.password) throw new Error('처음 등록할 때는 비밀번호를 정해 주세요.');
+          u.id = u.id || uid('U'); delete u.password;
+          const i = db.users.findIndex(x => x.id === u.id);
+          if (i >= 0) db.users[i] = { ...db.users[i], ...u }; else db.users.push(u);
+          store.set(this.KEY, db); return u;
+        }
+        case 'changePassword': return true;
         case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
         case 'batch': {
           if (!db.notes) db.notes = [];
@@ -351,7 +370,7 @@
       <div class="app">
         <header class="topbar"><div class="topbar-in">
           <h1>${esc(S.settings.churchName)}<small>교적부</small></h1>
-          ${DEMO ? '<span class="demo-badge">데모</span>' : ''}
+          ${DEMO ? '<span class="demo-badge">데모</span>' : `<span class="me-chip">${esc(S.me.name)}</span>`}
         </div></header>
         <main id="view"></main>
         <nav class="nav"><div class="nav-in">
@@ -425,8 +444,8 @@
   function viewHome(v) {
     const t = today();
     const now = new Date();
-    const todays = S.visits.filter(x => x.date === t && x.status !== '취소').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
-    const next = S.visits.filter(x => x.date > t && x.status === '예정').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const todays = myVisits().filter(x => x.date === t && x.status !== '취소').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    const next = myVisits().filter(x => x.date > t && x.status === '예정').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const week = next.filter(x => (new Date(x.date + 'T00:00:00') - new Date(t + 'T00:00:00')) / 86400000 <= 7);
     const bdays = upcomingBirthdays(7);
     const notes = sortedNotes(S.notes);
@@ -458,7 +477,7 @@
         ${notesSupported() ? `
         <div class="seg memo-kind">${NOTE_KINDS.map(([k, l]) => `<label><input type="radio" name="nk" value="${k}" ${kind === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
         <div class="memo-input">
-          <textarea id="memoText" rows="2" placeholder="${kind === 'todo' ? '할 일을 적으세요 (예: 목요일 노회 서류 제출)' : kind === 'pray' ? '기도제목을 적으세요' : '떠오른 생각, 설교 아이디어, 전할 말…'}"></textarea>
+          <textarea id="memoText" rows="1" placeholder="${kind === 'todo' ? '할 일 적기' : kind === 'pray' ? '기도제목 적기' : '메모 적기'}"></textarea>
           <button class="btn primary" data-addnote>${icon('plus')} 적기</button>
         </div>
         <div class="note-list">${notes.slice(0, 8).map(noteItem).join('') || '<div class="muted" style="padding:6px 2px">아직 메모가 없습니다.</div>'}</div>`
@@ -515,7 +534,7 @@
     $$('[name=nk]', v).forEach(r => r.addEventListener('change', () => {
       S.noteKind = r.value;
       const ta = $('#memoText', v);
-      ta.placeholder = r.value === 'todo' ? '할 일을 적으세요 (예: 목요일 노회 서류 제출)' : r.value === 'pray' ? '기도제목을 적으세요' : '떠오른 생각, 설교 아이디어, 전할 말…';
+      ta.placeholder = r.value === 'todo' ? '할 일 적기' : r.value === 'pray' ? '기도제목 적기' : '메모 적기';
       ta.focus();
     }));
     const add = $('[data-addnote]', v);
@@ -524,11 +543,13 @@
       const save = async () => {
         const text = ta.value.trim();
         if (!text) { ta.focus(); return; }
-        const row = { id: uid('N'), date: today(), kind: S.noteKind || 'memo', text, done: '', pinned: '' };
+        const row = { id: uid('N'), date: today(), kind: S.noteKind || 'memo', text, done: '', pinned: '', owner: S.me.id };
         await run(() => batch([{ op: 'upsert', table: 'notes', rows: [row] }]), '적었습니다');
       };
       add.addEventListener('click', save);
       ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save(); });
+      const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; };
+      ta.addEventListener('input', grow);
       bindNotes(v);
     }
   }
@@ -611,7 +632,7 @@
       </div>
       <div class="list-head">
         <div class="summary" id="summary"></div>
-        <button class="btn primary sm" id="addFamily">${icon('plus')} 가족 등록</button>
+        ${canEdit() ? `<button class="btn primary sm" id="addFamily">${icon('plus')} 가족 등록</button>` : ''}
       </div>
       <ul class="mlist" id="mlist"></ul>`;
     const q = $('#q', v);
@@ -621,7 +642,7 @@
       s.classList.toggle('set', s.dataset.f === 'status' ? s.value !== 'active' : !!s.value);
       renderMemberList();
     }));
-    $('#addFamily', v).addEventListener('click', () => openFamilyForm());
+    $('#addFamily', v)?.addEventListener('click', () => openFamilyForm());
     renderMemberList();
   }
 
@@ -678,11 +699,11 @@
       ul.innerHTML = `<li class="card members-hint">
           <div class="mh-row"><div><b>${act.length}</b><span>현재 교인</span></div><div><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></div><div><b>${cnt('새가족')}</b><span>새가족</span></div><div><b>${cnt('장기결석')}</b><span>장기결석</span></div></div>
           <div class="tip" style="text-align:center">이름·전화·초성으로 찾거나, 구역·목장·직분을 고르면 명단이 나옵니다.</div>
-          <div class="btn-row"><button class="btn soft" data-showall>${icon('users')} 전체 명단</button><button class="btn" data-clean>${icon('sliders')} 교적 정리</button></div>
+          <div class="btn-row"><button class="btn soft" data-showall>${icon('users')} 전체 명단</button>${isAdmin() ? `<button class="btn" data-clean>${icon('sliders')} 교적 정리</button>` : ''}</div>
         </li>
         ${recent.length ? `<li><h2 class="sec" style="margin-top:18px">최근 등록</h2></li>${recent.map(memberCard).join('')}` : ''}`;
       $('[data-showall]', ul).addEventListener('click', () => { S.showAll = true; renderMemberList(); });
-      $('[data-clean]', ul).addEventListener('click', openCleanup);
+      $('[data-clean]', ul)?.addEventListener('click', openCleanup);
       $$('.mcard', ul).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
       return;
     }
@@ -703,15 +724,16 @@
     if (!m) return;
     openSheet({
       title: m.name,
-      actions: `<button class="iconbtn" data-edit>${icon('edit')}<span>수정</span></button>`,
+      actions: canEdit() ? `<button class="iconbtn" data-edit>${icon('edit')}<span>수정</span></button>` : '',
       body: '',
-      onMount: el => { fillMember(el, id); $('[data-edit]', el).addEventListener('click', () => openMemberForm(id)); },
+      onMount: el => { fillMember(el, id); $('[data-edit]', el)?.addEventListener('click', () => openMemberForm(id)); },
       refresh: e => { if (mem(id)) fillMember(e.el, id); }
     });
   }
 
   function visitsOf(m) {
-    return S.visits.filter(v => String(v.memberIds || '').split(',').includes(m.id) || (!v.memberIds && v.householdId === m.householdId))
+    return S.visits.filter(v => isAdmin() || ownerOf(v) === S.me.id)
+      .filter(v => String(v.memberIds || '').split(',').includes(m.id) || (!v.memberIds && v.householdId === m.householdId))
       .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   }
 
@@ -754,7 +776,7 @@
       </div>
 
       <h2 class="sec">${icon('home')} 가족 <span class="count">${fam.length}명</span><span class="grow"></span>
-        <button class="btn soft sm" data-fam>${icon('edit')} 가족 수정</button></h2>
+        ${canEdit() ? `<button class="btn soft sm" data-fam>${icon('edit')} 가족 수정</button>` : ''}</h2>
       <div class="family">
         ${fam.map(f => `<div class="card fam-item ${f.id === m.id ? 'me' : ''}" data-mid="${esc(f.id)}">
           <span class="rel">${esc(f.relation || '')}</span>
@@ -774,7 +796,7 @@
           ${v.prayer ? `<div class="prayer">${esc(v.prayer)}</div>` : ''}
         </div>`).join('') : `<div class="card empty"><b>심방 기록이 없습니다</b>‘심방 잡기’로 약속을 잡아 보세요.</div>`}
       </div>`;
-    $('[data-fam]', el).addEventListener('click', () => openFamilyForm(m.householdId));
+    $('[data-fam]', el)?.addEventListener('click', () => openFamilyForm(m.householdId));
     $('[data-newvisit]', el).addEventListener('click', () => openVisitForm(null, { memberId: m.id }));
     $$('[data-mid]', el).forEach(x => x.addEventListener('click', () => { if (x.dataset.mid !== m.id) openMember(x.dataset.mid); }));
     $$('[data-vid]', el).forEach(x => x.addEventListener('click', () => openVisitForm(x.dataset.vid)));
@@ -1006,7 +1028,8 @@
     const first = new Date(y, m, 1);
     const start = new Date(y, m, 1 - first.getDay());
     const byDate = {};
-    S.visits.forEach(x => { if (x.status !== '취소') (byDate[x.date] = byDate[x.date] || []).push(x); });
+    const VIS = myVisits();
+    VIS.forEach(x => { if (x.status !== '취소') (byDate[x.date] = byDate[x.date] || []).push(x); });
     const cells = [];
     for (let i = 0; i < 42; i++) {
       const d = new Date(start); d.setDate(start.getDate() + i);
@@ -1017,10 +1040,13 @@
       cells.push(`<button class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${key === today() ? 'today' : ''} ${key === sel ? 'sel' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''}" data-d="${key}">
         <span class="n">${d.getDate()}</span><span class="dots">${dots}</span>${dl.length > 3 ? `<span class="more">+${dl.length - 3}</span>` : ''}</button>`);
     }
-    const dayList = (byDate[sel] || []).concat(S.visits.filter(x => x.date === sel && x.status === '취소'))
+    const dayList = (byDate[sel] || []).concat(VIS.filter(x => x.date === sel && x.status === '취소'))
       .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
-    const upcoming = S.visits.filter(x => x.date > today() && x.status === '예정').length;
+    const upcoming = VIS.filter(x => x.date > today() && x.status === '예정').length;
     v.innerHTML = `
+      ${isAdmin() && S.users.length > 1 ? `<div class="seg" style="margin-bottom:12px">
+        <label><input type="radio" name="vscope" value="mine" ${S.visitScope !== 'all' ? 'checked' : ''}><span>내 심방</span></label>
+        <label><input type="radio" name="vscope" value="all" ${S.visitScope === 'all' ? 'checked' : ''}><span>전체 교역자</span></label></div>` : ''}
       <div class="card cal">
         <div class="cal-head">
           <button class="iconbtn" data-mv="-1" aria-label="이전 달">${icon('left')}</button>
@@ -1041,6 +1067,7 @@
       <div class="vlist">
         ${dayList.length ? dayList.map(visitCard).join('') : `<div class="card empty"><b>이날은 약속이 없습니다</b>다가오는 예정 심방 ${upcoming}건</div>`}
       </div>`;
+    $$('[name=vscope]', v).forEach(r => r.addEventListener('change', () => { S.visitScope = r.value; renderView(); }));
     $$('[data-mv]', v).forEach(b => b.addEventListener('click', () => {
       const d = new Date(S.cal.y, S.cal.m + Number(b.dataset.mv), 1);
       S.cal.y = d.getFullYear(); S.cal.m = d.getMonth();
@@ -1063,13 +1090,14 @@
     const phone = first?.phone || '';
     return { first, phone, h: hh(x.householdId) };
   }
+  function ownerName(id) { const u = S.users.find(x => x.id === id); return u ? u.name : (id === S.me.id ? S.me.name : '다른 교역자'); }
   function visitCard(x) {
     const { phone, h } = visitTarget(x);
     return `<div class="card vcard s-${esc(x.status || '예정')}">
       <div class="vtop" data-open="${esc(x.id)}">
         <div class="vtime">${esc(x.time || '--:--')}</div>
         <div class="vmain">
-          <div class="vtitle">${esc(x.title)}</div>
+          <div class="vtitle">${esc(x.title)}${ownerOf(x) !== S.me.id ? ` <span class="badge gray">${esc(x.ownerName || ownerName(ownerOf(x)))}</span>` : ''}</div>
           <div class="vsub">${esc([x.type, x.place, h ? h.address : ''].filter(Boolean).join(' · '))}</div>
         </div>
         ${statusBadge(x.status)}
@@ -1172,6 +1200,7 @@
             date: fd.date, time: fd.time, type: fd.type, place: fd.place.trim(), pastor: fd.pastor.trim(),
             status: fd.status || '예정', note: fd.note.trim(), prayer: fd.prayer.trim(),
             householdId: m.householdId,
+            owner: v.owner || S.me.id,
             memberIds: family ? fam.map(x => x.id).join(',') : m.id,
             title: family ? `${(headOf(m.householdId) || m).name} 가정` : m.name
           };
@@ -1299,7 +1328,7 @@
   }
 
   function viewMap(v) {
-    const dayVisits = S.visits.filter(x => x.date === S.mapDate && x.status !== '취소');
+    const dayVisits = myVisits().filter(x => x.date === S.mapDate && x.status !== '취소');
     const withPos = [], noPos = [];
     dayVisits.forEach(x => {
       const h = hh(x.householdId);
@@ -1906,13 +1935,21 @@
     const ta = (k, label, tip) => `<div class="field"><label>${label}</label><textarea name="${k}">${esc(s[k])}</textarea>${tip ? `<div class="tip">${tip}</div>` : ''}</div>`;
     const groupCounts = list('groups').map(g => `${esc(g)} ${S.members.filter(m => m.group === g && !INACTIVE.includes(m.status)).length}명`).join(' · ');
     v.innerHTML = `
-      ${DEMO ? `<div class="card fieldset" style="margin-bottom:16px;background:#fff8e1">
+      ${DEMO ? `<div class="card fieldset" style="margin-bottom:16px;background:var(--warn-2)">
         <div class="legend">지금은 데모 모드입니다</div>
         <div>화면에 보이는 교인은 모두 <b>가상 데이터</b>이며, 이 기기 안에만 저장됩니다. 실제로 쓰시려면 README 안내대로 구글 시트를 연결하고 <b>config.js</b>에 주소를 넣어 주세요.</div>
         <button class="btn" data-reset>${icon('refresh')} 데모 데이터 처음으로</button>
       </div>` : ''}
+      <div class="card fieldset me-card" style="margin-bottom:16px">
+        <div class="legend">${icon('users')} ${esc(S.me.name)} <span class="badge">${ROLES[S.me.role] || ''}</span></div>
+        <div class="btn-row">
+          ${DEMO ? '' : `<button class="btn soft" data-pw>${icon('edit')} 내 비밀번호 바꾸기</button>`}
+          ${isAdmin() ? `<button class="btn soft" data-users>${icon('users')} 사용자 관리</button>` : ''}
+        </div>
+      </div>
+      ${themeCard()}
       ${installCard()}
-      <div class="card fieldset" style="margin-bottom:16px">
+      ${isAdmin() ? `<div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('sliders')} 교적 정리</div>
         <div>연락처·주소가 없는 분, 오래 안 나오는 분, 잘못 들어간 이름을 골라 한꺼번에 ‘이탈’ 등으로 바꾸거나 지웁니다.</div>
         <button class="btn soft block" data-clean>${icon('sliders')} 교적 정리 열기</button>
@@ -1942,13 +1979,28 @@
           ${ta('statuses', '교인 상태', '‘전출’, ‘별세’는 기본 명단에서 숨겨집니다')}
         </div>
         <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 설정 저장</button></div>
-      </form>
+      </form>` : ''}
       <div class="btn-row" style="margin-top:8px">
         <button class="btn" data-reload>${icon('refresh')} 새로 불러오기</button>
         ${DEMO ? '' : `<button class="btn danger" data-logout>${icon('logout')} 로그아웃</button>`}
       </div>
       <p class="tip" style="text-align:center;margin-top:24px">교적부 · 데이터는 교회 구글 시트에만 저장됩니다</p>`;
+    $('[data-pw]', v)?.addEventListener('click', openPassword);
+    $('[data-users]', v)?.addEventListener('click', openUsers);
+    $$('[data-theme-pick]', v).forEach(bt => bt.addEventListener('click', () => {
+      store.set('gj_theme', bt.dataset.themePick); applyTheme(bt.dataset.themePick); renderView();
+    }));
+    bindInstallCard(v);
+    $('[data-reset]', v)?.addEventListener('click', async () => {
+      if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
+      Demo.reset();
+      await load();
+      toast('데모 데이터를 초기화했습니다');
+    });
+    $('[data-reload]', v).addEventListener('click', async () => { await load(); toast('최신 데이터로 불러왔습니다'); });
+    $('[data-logout]', v)?.addEventListener('click', () => { if (confirm('로그아웃할까요?')) logout(); });
     const form = $('#setForm', v);
+    if (!form) return;                       // 아래는 관리자 설정
     $('[data-addr]', v).addEventListener('click', () => findAddress(r => { form.churchAddress.value = r.address; }));
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
@@ -1964,16 +2016,7 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
-    bindInstallCard(v);
     $('[data-clean]', v).addEventListener('click', openCleanup);
-    $('[data-reset]', v)?.addEventListener('click', async () => {
-      if (!confirm('데모 데이터를 처음 상태로 되돌릴까요?')) return;
-      Demo.reset();
-      await load();
-      toast('데모 데이터를 초기화했습니다');
-    });
-    $('[data-reload]', v).addEventListener('click', async () => { await load(); toast('최신 데이터로 불러왔습니다'); });
-    $('[data-logout]', v)?.addEventListener('click', () => { if (confirm('로그아웃할까요?')) logout(); });
   }
 
   /* ====================== 홈 화면에 추가 (앱처럼 쓰기) ====================== */
@@ -2026,24 +2069,137 @@
     });
   }
 
+  /* ====================== 사용자·권한 ====================== */
+  function openUsers() {
+    openSheet({
+      title: '사용자 관리',
+      body: `<div class="card fieldset" style="margin-bottom:12px">
+          <div class="tip" style="font-size:.95rem">교역자실에서 함께 쓸 분을 등록합니다. <b>메모와 심방 일정은 각자 본인 것만</b> 보입니다.
+          (관리자는 ‘전체 교역자’ 심방을 볼 수 있지만, 남의 메모는 관리자도 볼 수 없습니다)</div>
+          <div class="role-help"><b>관리자</b> 모든 기능·사용자 관리 · <b>교역자</b> 교적 보기·수정 · <b>보기 전용</b> 교적 보기만</div>
+        </div>
+        <div class="card user-list" data-list></div>
+        <div class="form-actions"><button class="btn primary" data-add>${icon('plus')} 사용자 추가</button></div>`,
+      refresh: e => draw(e.el),
+      onMount: el => { $('[data-add]', el).addEventListener('click', () => openUserForm()); draw(el); }
+    });
+    function draw(el) {
+      const users = S.users.length ? S.users : [{ id: 'owner', loginId: '', name: S.me.name, role: 'admin', active: '1' }];
+      $('[data-list]', el).innerHTML = users.map(u => `<button class="user-row ${u.active === '0' ? 'off' : ''}" data-uid="${esc(u.id)}">
+          <div class="avatar">${esc((u.name || '?')[0])}</div>
+          <div class="ur-main"><b>${esc(u.name)}</b> ${u.id === S.me.id ? '<span class="badge green">나</span>' : ''}
+            <span class="ur-sub">${u.id === 'owner' ? '아이디 없음 · 비밀번호로 로그인' : '아이디 ' + esc(u.loginId)}${u.active === '0' ? ' · 사용 중지' : ''}</span></div>
+          <span class="badge ${u.role === 'admin' ? '' : u.role === 'staff' ? 'green' : 'gray'}">${ROLES[u.role] || u.role}</span>
+        </button>`).join('');
+      $$('[data-uid]', el).forEach(b => b.addEventListener('click', () => {
+        if (b.dataset.uid === 'owner') { toast('담임(관리자) 계정은 ‘내 비밀번호 바꾸기’에서 비밀번호만 바꿉니다'); return; }
+        openUserForm(S.users.find(u => u.id === b.dataset.uid));
+      }));
+    }
+  }
+
+  function openUserForm(u) {
+    const isNew = !u;
+    u = u || { name: '', loginId: '', role: 'staff', active: '1' };
+    openSheet({
+      title: isNew ? '사용자 추가' : `${u.name} 정보`,
+      body: `<form class="form" id="userForm" autocomplete="off">
+        <div class="card fieldset">
+          <div class="grid2">
+            <div class="field"><label>이름 <span class="req">*</span></label><input class="input" name="name" value="${esc(u.name)}" placeholder="예: 김은혜 전도사"></div>
+            <div class="field"><label>아이디 <span class="req">*</span></label><input class="input" name="loginId" value="${esc(u.loginId)}" placeholder="영문·숫자 (예: kim)" autocapitalize="none" spellcheck="false"></div>
+          </div>
+          <div class="field"><label>권한</label>
+            <div class="seg">${Object.entries(ROLES).map(([k, l]) => `<label><input type="radio" name="role" value="${k}" ${u.role === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+          </div>
+          <div class="field"><label>${isNew ? '처음 비밀번호' : '비밀번호 새로 정하기'} ${isNew ? '<span class="req">*</span>' : ''}</label>
+            <input class="input" name="password" type="text" placeholder="${isNew ? '4자 이상' : '비워 두면 그대로'}" autocomplete="new-password">
+            <div class="tip">처음 비밀번호를 그분께 알려 드리고, 로그인 후 ‘내 비밀번호 바꾸기’로 바꾸게 하세요.</div>
+          </div>
+          ${isNew ? '' : `<label class="check-line"><input type="checkbox" name="off" ${u.active === '0' ? 'checked' : ''}> 사용 중지 (로그인 못 하게)</label>`}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 저장하기</button></div>
+      </form>`,
+      onMount: el => {
+        const f = $('#userForm', el);
+        f.addEventListener('submit', async e => {
+          e.preventDefault();
+          const data = { id: u.id, name: f.name.value.trim(), loginId: f.loginId.value.trim(), role: f.role.value, active: f.off && f.off.checked ? '0' : '1', password: f.password.value };
+          const saved = await run(() => API.call('saveUser', { user: data }), '저장했습니다');
+          const i = S.users.findIndex(x => x.id === saved.id);
+          if (i >= 0) S.users[i] = saved; else S.users.push(saved);
+          if (!S.users.some(x => x.id === 'owner')) S.users.unshift({ id: 'owner', loginId: '', name: S.me.id === 'owner' ? S.me.name : '담임목사', role: 'admin', active: '1' });
+          refreshAll();
+          closeSheet();
+        });
+      }
+    });
+  }
+
+  function openPassword() {
+    openSheet({
+      title: '내 비밀번호 바꾸기',
+      body: `<form class="form" id="pwForm">
+        <div class="card fieldset">
+          <div class="field"><label>지금 비밀번호</label><input class="input" type="password" name="old" autocomplete="current-password" required></div>
+          <div class="field"><label>새 비밀번호 (4자 이상)</label><input class="input" type="password" name="n1" autocomplete="new-password" required></div>
+          <div class="field"><label>새 비밀번호 한 번 더</label><input class="input" type="password" name="n2" autocomplete="new-password" required></div>
+        </div>
+        <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 바꾸기</button></div>
+      </form>`,
+      onMount: el => {
+        const f = $('#pwForm', el);
+        f.addEventListener('submit', async e => {
+          e.preventDefault();
+          if (f.n1.value !== f.n2.value) { toast('새 비밀번호가 서로 다릅니다'); return; }
+          if (f.n1.value.length < 4) { toast('새 비밀번호는 4자 이상으로 정해 주세요'); return; }
+          await run(() => API.call('changePassword', { oldPassword: f.old.value, newPassword: f.n1.value }), '비밀번호를 바꿨습니다');
+          closeSheet();
+        });
+      }
+    });
+  }
+
+  /* ---------- 화면 테마 (기기마다 저장) ---------- */
+  const THEMES = [['navy', '기본', '#24477a'], ['forest', '숲', '#2f6b4f'], ['wine', '와인', '#7a2f45'], ['dark', '어두운 화면', '#1c222c']];
+  function applyTheme(t) {
+    const th = THEMES.some(x => x[0] === t) ? t : 'navy';
+    document.documentElement.dataset.theme = th;
+    const meta = $('meta[name=theme-color]');
+    if (meta) meta.setAttribute('content', th === 'dark' ? '#151a22' : THEMES.find(x => x[0] === th)[2]);
+  }
+  applyTheme(store.get('gj_theme'));
+  function themeCard() {
+    const cur = document.documentElement.dataset.theme || 'navy';
+    return `<div class="card fieldset" style="margin-bottom:16px">
+      <div class="legend">${icon('sliders')} 화면 테마</div>
+      <div class="theme-grid">${THEMES.map(([k, l, c]) => `<button class="theme-btn ${cur === k ? 'on' : ''}" data-theme-pick="${k}">
+        <span class="sw" style="background:${c}"></span><span>${l}</span></button>`).join('')}</div>
+      <div class="tip">테마는 이 기기에만 적용됩니다.</div>
+    </div>`;
+  }
+
   /* ====================== 로그인 · 시작 ====================== */
   function showLogin(msg = '') {
     $('#root').innerHTML = `
       <div class="login"><form class="card" id="loginForm">
         <div class="logo">${icon('users')}</div>
         <h1>${esc(CFG.CHURCH_NAME || '교적부')}</h1>
-        <p>교적부에 들어가려면 비밀번호를 입력하세요</p>
+        <p>아이디와 비밀번호를 입력하세요</p>
+        <input class="input" name="lid" placeholder="아이디" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(store.get('gj_lid') || '')}">
         <input class="input" type="password" name="pw" placeholder="비밀번호" autocomplete="current-password" required>
+        <div class="tip" style="margin:-4px 0 10px">담임목사(관리자)는 아이디를 비우고 비밀번호만 넣으세요</div>
         <div class="err">${esc(msg)}</div>
         <button class="btn primary block" type="submit">들어가기</button>
       </form></div>`;
     const f = $('#loginForm');
-    f.pw.focus();
+    (f.lid.value ? f.pw : f.lid).focus();
     f.addEventListener('submit', async e => {
       e.preventDefault();
       busy(true);
       try {
-        const r = await API.call('login', { password: f.pw.value });
+        const r = await API.call('login', { loginId: f.lid.value.trim(), password: f.pw.value });
+        store.set('gj_lid', f.lid.value.trim());
         S.token = r.token;
         store.set('gj_token', r.token);
         await load();
@@ -2073,6 +2229,8 @@
       S.visits = d.visits || [];
       S.notes = d.notes || [];
       S.notesOk = Array.isArray(d.notes);
+      S.me = d.me || { id: 'owner', name: '관리자', role: 'admin' };      // 예전 서버는 관리자로
+      S.users = d.users || [];
       renderShell();
     } catch (e) {
       if (S.token || DEMO) $('#root').innerHTML = `<div class="empty" style="padding-top:30vh"><b>데이터를 불러오지 못했습니다</b>${esc(e.message)}<br><br><button class="btn primary" onclick="location.reload()">다시 시도</button></div>`;
