@@ -654,7 +654,11 @@
     if (m.name.includes(qs)) return true;
     if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
     const h = hh(m.householdId);
-    return !!(h && (fullAddr(h).includes(q) || (qd.length >= 3 && digits(h.homePhone).includes(qd))));
+    if (!h) return false;
+    if (qd.length >= 3 && digits(h.homePhone).includes(qd)) return true;
+    // 주소는 '장유로·월산마을·301동'처럼 주소다운 검색어일 때만 (‘김’ 검색에 ‘김해시’가 걸리지 않게)
+    const addrLike = qs.length >= 3 || /\d|로$|길$|동$|리$|아파트|마을/.test(qs);
+    return addrLike && fullAddr(h).replace(/\s/g, '').includes(qs);
   }
   function filteredMembers() {
     const f = S.filter;
@@ -692,13 +696,14 @@
     $('#summary').textContent = `${rows.length}명 · ${hhCount}세대`;
     const f = S.filter;
     const searching = f.q.trim() || f.district || f.group || f.office || f.status !== 'active' || S.showAll;
+    $('#summary').style.visibility = S.members.length && !searching ? 'hidden' : '';
     if (S.members.length && !searching) {
       const act = S.members.filter(m => !INACTIVE.includes(m.status));
       const cnt = s => act.filter(m => m.status === s).length;
       const recent = act.filter(m => m.regDate).sort((a, b) => b.regDate.localeCompare(a.regDate)).slice(0, 5);
       ul.innerHTML = `<li class="card members-hint">
           <div class="mh-row"><div><b>${act.length}</b><span>현재 교인</span></div><div><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></div><div><b>${cnt('새가족')}</b><span>새가족</span></div><div><b>${cnt('장기결석')}</b><span>장기결석</span></div></div>
-          <div class="tip" style="text-align:center">이름·전화·초성으로 찾거나, 구역·목장·직분을 고르면 명단이 나옵니다.</div>
+          <div class="mh-tip">위에서 찾거나 골라 보세요</div>
           <div class="btn-row"><button class="btn soft" data-showall>${icon('users')} 전체 명단</button>${isAdmin() ? `<button class="btn" data-clean>${icon('sliders')} 교적 정리</button>` : ''}</div>
         </li>
         ${recent.length ? `<li><h2 class="sec" style="margin-top:18px">최근 등록</h2></li>${recent.map(memberCard).join('')}` : ''}`;

@@ -565,3 +565,4 @@ body { background: var(--bg); color: var(--ink); }
 /* 생일 제목 줄: 좁은 화면·큰 글씨에서도 한 화면 안에 */
 .sec-toggle { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
 @media (max-width: 400px) { .sec-toggle .st-more { display: none; } }
+.mh-tip { text-align: center; color: var(--ink-3); font-size: .9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
