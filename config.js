@@ -9,5 +9,5 @@
 window.GYOJEOK_CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycbwIJSYD87pBcrKVqFnLzMG0lUxSscm-5y_O0aIilyH1U8bXOjX_6U2TS1WogN9PPtBd/exec',
   CHURCH_NAME: '장유중앙교회',
-  KAKAO_JS_KEY: '77f150bc3c468e06c67c9aa9fa0edf6b'
+  KAKAO_JS_KEY: '9adf7f06880c6bb47f3201530a260615'
 };
