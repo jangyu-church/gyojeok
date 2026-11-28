@@ -572,3 +572,10 @@ body { background: var(--bg); color: var(--ink); }
 :root[data-theme="forest"] { --ink: #1c2620; --ink-2: #47554c; --ink-3: #7b8a80; --line: #dde6e0; --line-strong: #bcd3c5; }
 :root[data-theme="wine"] { --ink: #2a1d22; --ink-2: #5b4a51; --ink-3: #917e86; --line: #ebe0e4; --line-strong: #dcc3cc; }
 :root[data-theme="dark"] { --line-strong: #3a4656; }
+
+/* 아래 탭도 테마 색으로 (어두운 화면은 그대로) */
+:root:not([data-theme="dark"]) .nav { background: var(--primary); border-top: 0; box-shadow: 0 -2px 12px rgba(0,0,0,.12); }
+:root:not([data-theme="dark"]) .nav button { color: rgba(255,255,255,.62); }
+:root:not([data-theme="dark"]) .nav button.on { color: #fff; }
+.nav button { position: relative; }
+.nav button.on::after { content: ""; position: absolute; top: 0; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: currentColor; }

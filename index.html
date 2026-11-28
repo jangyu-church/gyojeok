@@ -5,8 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#24477a">
+  <script>
+    /* 고른 테마를 첫 순간부터 적용 (휴대폰 상단·하단 줄 색도 이 값을 따름) */
+    try {
+      var t = JSON.parse(localStorage.getItem('gj_theme')) || 'navy';
+      var c = { navy: '#24477a', forest: '#2f6b4f', wine: '#7a2f45', dark: '#151a22' }[t];
+      if (c) { document.documentElement.setAttribute('data-theme', t); document.querySelector('meta[name=theme-color]').setAttribute('content', c); }
+    } catch (e) {}
+  </script>
   <title>교적부</title>
-  <link rel="manifest" href="manifest.webmanifest?v=2">
+  <link rel="manifest" href="manifest.webmanifest?v=3">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,7 +23,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="preconnect" href="https://cdn.jsdelivr.net">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-  <link rel="stylesheet" href="app.css?v=22">
+  <link rel="stylesheet" href="app.css?v=23">
 </head>
 <body>
   <div id="root">
@@ -24,7 +32,7 @@
   <div id="sheets"></div>
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="busy" hidden><div class="spinner"></div></div>
-  <script src="config.js?v=22"></script>
-  <script src="app.js?v=22"></script>
+  <script src="config.js?v=23"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>
