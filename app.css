@@ -9,6 +9,7 @@
   --ink-2: #4a5568;
   --ink-3: #7a8699;
   --line: #e1e6ee;
+  --line-strong: #c9d5e8;
   --primary: #24477a;
   --primary-2: #e7eef9;
   --accent: #1f8a5b;
@@ -460,7 +461,7 @@ h2.sec .ttl, h2.sec .count { white-space: nowrap; }
 .check-line { white-space: nowrap; }
 
 .home-search { margin-bottom: 14px; }
-.home-search input { height: 68px; font-size: 1.25rem; border-color: #c9d5e8; box-shadow: var(--shadow); }
+.home-search input { height: 68px; font-size: 1.25rem; border-color: var(--line-strong); box-shadow: var(--shadow); }
 #hres:empty { display: none; }
 #hres { margin-bottom: 14px; }
 @media (max-width: 400px) { .home-search input { font-size: 1.1rem; padding-left: 54px; } }
@@ -566,3 +567,8 @@ body { background: var(--bg); color: var(--ink); }
 .sec-toggle { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
 @media (max-width: 400px) { .sec-toggle .st-more { display: none; } }
 .mh-tip { text-align: center; color: var(--ink-3); font-size: .9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 테마별 회색·선 색 (파란빛 회색이 남지 않게) */
+:root[data-theme="forest"] { --ink: #1c2620; --ink-2: #47554c; --ink-3: #7b8a80; --line: #dde6e0; --line-strong: #bcd3c5; }
+:root[data-theme="wine"] { --ink: #2a1d22; --ink-2: #5b4a51; --ink-3: #917e86; --line: #ebe0e4; --line-strong: #dcc3cc; }
+:root[data-theme="dark"] { --line-strong: #3a4656; }

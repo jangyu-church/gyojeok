@@ -1272,6 +1272,7 @@
     try { await batch([{ op: 'upsert', table: 'households', rows }]); return true; } catch (e) { return false; }
   }
 
+  const themeColor = () => getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#24477a';
   function pinHtml(label, cls = '') { return `<div class="pin ${cls}"><b>${label}</b></div>`; }
 
   function drawKakao(box, start, ordered) {
@@ -1293,7 +1294,7 @@
     };
     if (start) add(start.lat, start.lng, pinHtml('⛪', 'start'));
     ordered.forEach((s, i) => add(s.lat, s.lng, pinHtml(i + 1), () => openVisitForm(s.v.id)));
-    if (path.length > 1) new K.Polyline({ map, path, strokeWeight: 4, strokeColor: '#24477a', strokeOpacity: 0.75, strokeStyle: 'shortdash' });
+    if (path.length > 1) new K.Polyline({ map, path, strokeWeight: 4, strokeColor: themeColor(), strokeOpacity: 0.75, strokeStyle: 'shortdash' });
     if (path.length > 1) map.setBounds(bounds, 50, 40, 50, 40);
     else if (path.length === 1) map.setCenter(path[0]);
   }
@@ -1307,7 +1308,7 @@
     const mk = (lat, lng, html) => L.marker([lat, lng], { icon: L.divIcon({ className: '', html, iconSize: [38, 38], iconAnchor: [19, 38] }) }).addTo(leafletMap);
     if (start) { mk(start.lat, start.lng, pinHtml('⛪', 'start')); pts.push([start.lat, start.lng]); }
     ordered.forEach((s, i) => { mk(s.lat, s.lng, pinHtml(i + 1)).on('click', () => openVisitForm(s.v.id)); pts.push([s.lat, s.lng]); });
-    if (pts.length > 1) L.polyline(pts, { color: '#24477a', weight: 4, opacity: .7, dashArray: '8 8' }).addTo(leafletMap);
+    if (pts.length > 1) L.polyline(pts, { color: themeColor(), weight: 4, opacity: .7, dashArray: '8 8' }).addTo(leafletMap);
     if (pts.length) leafletMap.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
     else leafletMap.setView([35.19, 128.80], 12);
   }
