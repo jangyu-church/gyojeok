@@ -582,3 +582,15 @@ body { background: var(--bg); color: var(--ink); }
 
 /* 검색창: 날짜 카드와 오늘 심방 사이 */
 .today-hero + .home-search { margin-top: 16px; }
+
+/* 메모: 평소 한 줄, 누르면 펼침 */
+.note-item .nbody { flex: 1; min-width: 0; }
+.note-item .nt { -webkit-line-clamp: 1; }
+.note-item.open .nt { -webkit-line-clamp: unset; display: block; }
+.note-item.open { background: var(--primary-2); border-radius: 12px; }
+.note-edit { display: none; margin-top: 8px; border: 1.5px solid var(--line); background: var(--card); color: var(--primary); border-radius: 10px; padding: 6px 12px; font-weight: 700; font-size: .88rem; cursor: pointer; align-items: center; gap: 4px; }
+.note-edit svg.i { width: 16px; height: 16px; }
+.note-item.open .note-edit { display: inline-flex; }
+.more-btn { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--primary); font-weight: 700; padding: 12px 0 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: .95rem; }
+.more-btn svg.i { transform: rotate(90deg); width: 18px; height: 18px; }
+.more-btn.up svg.i { transform: rotate(-90deg); }

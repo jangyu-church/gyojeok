@@ -421,7 +421,10 @@
     const todo = n.kind === 'todo';
     return `<div class="note-item k-${esc(n.kind || 'memo')} ${n.done === '1' ? 'done' : ''}" data-note="${esc(n.id)}">
       ${todo ? `<button class="chk" data-check="${esc(n.id)}" aria-label="완료 표시">${n.done === '1' ? icon('check') : ''}</button>` : `<span class="kind-dot">${esc(noteKindLabel(n.kind).slice(0, 1))}</span>`}
-      <div class="nt">${n.pinned === '1' ? '<span class="pin-mark">고정</span> ' : ''}${esc(n.text)}</div>
+      <div class="nbody">
+        <div class="nt">${n.pinned === '1' ? '<span class="pin-mark">고정</span> ' : ''}${esc(n.text)}</div>
+        <button class="note-edit" data-editnote="${esc(n.id)}">${icon('edit')} 수정</button>
+      </div>
       <span class="nd">${esc(fmtShort(n.date))}</span>
     </div>`;
   }
@@ -438,7 +441,12 @@
       if (!n) return;
       await run(() => batch([{ op: 'upsert', table: 'notes', rows: [{ ...n, done: n.done === '1' ? '' : '1' }] }]));
     }));
-    $$('[data-note]', root).forEach(el => el.addEventListener('click', () => openNote(el.dataset.note)));
+    $$('[data-editnote]', root).forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openNote(b.dataset.editnote); }));
+    $$('[data-note]', root).forEach(el => el.addEventListener('click', () => {
+      const open = !el.classList.contains('open');
+      $$('.note-item.open', root).forEach(x => x.classList.remove('open'));   // 한 번에 하나만 펼침
+      el.classList.toggle('open', open);
+    }));
   }
 
   function viewHome(v) {
@@ -472,7 +480,7 @@
       </div>
 
       <h2 class="sec" id="sec-todo">${icon('edit')} 메모장<span class="grow"></span>
-        ${S.notes.length > 8 ? `<button class="btn soft sm" data-allnotes>전체 ${S.notes.length}개</button>` : ''}</h2>
+        ${S.notes.length > 3 ? `<button class="btn soft sm" data-allnotes>${icon('search')} 메모 찾기</button>` : ''}</h2>
       <div class="card memo-box">
         ${notesSupported() ? `
         <div class="seg memo-kind">${NOTE_KINDS.map(([k, l]) => `<label><input type="radio" name="nk" value="${k}" ${kind === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
@@ -480,7 +488,8 @@
           <textarea id="memoText" rows="1" placeholder="${kind === 'todo' ? '할 일 적기' : kind === 'pray' ? '기도제목 적기' : '메모 적기'}"></textarea>
           <button class="btn primary" data-addnote>${icon('plus')} 적기</button>
         </div>
-        <div class="note-list">${notes.slice(0, 8).map(noteItem).join('') || '<div class="muted" style="padding:6px 2px">아직 메모가 없습니다.</div>'}</div>`
+        <div class="note-list">${notes.slice(0, S.notesMore ? notes.length : 3).map(noteItem).join('') || '<div class="muted" style="padding:6px 2px">아직 메모가 없습니다.</div>'}</div>
+        ${notes.length > 3 ? `<button class="more-btn ${S.notesMore ? 'up' : ''}" data-notesmore>${S.notesMore ? '접기' : `더보기 <b>${notes.length - 3}개</b>`} ${icon('right')}</button>` : ''}`
         : `<div class="notice" style="margin:0">메모장을 쓰려면 구글 Apps Script 코드를 새 버전으로 바꿔 주세요. (README ‘서버 코드 바꾸기’ 참고)</div>`}
       </div>
 
@@ -531,6 +540,7 @@
     bindVisitCards(v);
     $$('[data-mid]', v).forEach(b => b.addEventListener('click', () => openMember(b.dataset.mid)));
     $('[data-allnotes]', v)?.addEventListener('click', openAllNotes);
+    $('[data-notesmore]', v)?.addEventListener('click', () => { S.notesMore = !S.notesMore; const y = window.scrollY; renderView(); window.scrollTo(0, y); });
     $$('[name=nk]', v).forEach(r => r.addEventListener('change', () => {
       S.noteKind = r.value;
       const ta = $('#memoText', v);
