@@ -559,3 +559,9 @@ body { background: var(--bg); color: var(--ink); }
 .memo-input .btn { min-height: 52px !important; padding: 0 14px; }
 @media (max-width: 400px) { .memo-input .btn { padding: 0 12px; } .memo-input .btn svg.i { display: none; } }
 :root[data-theme="dark"] #toast { background: #e8edf5; color: #12161d; }
+
+/* 나란히 놓인 버튼: 글자가 칸보다 길면 넘치지 말고 아랫줄로 */
+.btn-row > .btn { min-width: max-content; }
+/* 생일 제목 줄: 좁은 화면·큰 글씨에서도 한 화면 안에 */
+.sec-toggle { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
+@media (max-width: 400px) { .sec-toggle .st-more { display: none; } }

@@ -1943,7 +1943,7 @@
       <div class="card fieldset me-card" style="margin-bottom:16px">
         <div class="legend">${icon('users')} ${esc(S.me.name)} <span class="badge">${ROLES[S.me.role] || ''}</span></div>
         <div class="btn-row">
-          ${DEMO ? '' : `<button class="btn soft" data-pw>${icon('edit')} 내 비밀번호 바꾸기</button>`}
+          <button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>
           ${isAdmin() ? `<button class="btn soft" data-users>${icon('users')} 사용자 관리</button>` : ''}
         </div>
       </div>
@@ -2092,7 +2092,7 @@
           <span class="badge ${u.role === 'admin' ? '' : u.role === 'staff' ? 'green' : 'gray'}">${ROLES[u.role] || u.role}</span>
         </button>`).join('');
       $$('[data-uid]', el).forEach(b => b.addEventListener('click', () => {
-        if (b.dataset.uid === 'owner') { toast('담임(관리자) 계정은 ‘내 비밀번호 바꾸기’에서 비밀번호만 바꿉니다'); return; }
+        if (b.dataset.uid === 'owner') { toast('담임(관리자) 계정은 ‘비밀번호 변경’에서 비밀번호만 바꿉니다'); return; }
         openUserForm(S.users.find(u => u.id === b.dataset.uid));
       }));
     }
@@ -2114,7 +2114,7 @@
           </div>
           <div class="field"><label>${isNew ? '처음 비밀번호' : '비밀번호 새로 정하기'} ${isNew ? '<span class="req">*</span>' : ''}</label>
             <input class="input" name="password" type="text" placeholder="${isNew ? '4자 이상' : '비워 두면 그대로'}" autocomplete="new-password">
-            <div class="tip">처음 비밀번호를 그분께 알려 드리고, 로그인 후 ‘내 비밀번호 바꾸기’로 바꾸게 하세요.</div>
+            <div class="tip">처음 비밀번호를 그분께 알려 드리고, 로그인 후 ‘설정 → 비밀번호 변경’에서 바꾸게 하세요.</div>
           </div>
           ${isNew ? '' : `<label class="check-line"><input type="checkbox" name="off" ${u.active === '0' ? 'checked' : ''}> 사용 중지 (로그인 못 하게)</label>`}
         </div>
@@ -2138,7 +2138,7 @@
 
   function openPassword() {
     openSheet({
-      title: '내 비밀번호 바꾸기',
+      title: '비밀번호 변경',
       body: `<form class="form" id="pwForm">
         <div class="card fieldset">
           <div class="field"><label>지금 비밀번호</label><input class="input" type="password" name="old" autocomplete="current-password" required></div>
