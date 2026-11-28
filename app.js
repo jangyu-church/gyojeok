@@ -452,9 +452,6 @@
     const openTodos = S.notes.filter(n => n.kind === 'todo' && n.done !== '1').length;
     const kind = S.noteKind || 'memo';
     v.innerHTML = `
-      <div class="search home-search">${icon('search')}<input id="hq" type="search" placeholder="이름·전화로 교인 찾기" value="${esc(S.homeQ || '')}" autocomplete="off"></div>
-      <ul class="mlist" id="hres"></ul>
-      <div id="homeBody">
       <div class="card today-hero">
         <div class="th-date">${now.getMonth() + 1}월 ${now.getDate()}일</div>
         <div class="th-dow">${DOW[now.getDay()]}요일</div>
@@ -464,6 +461,9 @@
           <button data-go="bday"><b>${bdays.length}</b><span>이번 주 생일</span></button>
         </div>
       </div>
+      <div class="search home-search">${icon('search')}<input id="hq" type="search" placeholder="이름·전화로 교인 찾기" value="${esc(S.homeQ || '')}" autocomplete="off"></div>
+      <ul class="mlist" id="hres"></ul>
+      <div id="homeBody">
 
       <h2 class="sec" id="sec-today">${icon('cal')} 오늘 심방<span class="grow"></span>
         <button class="btn primary sm" data-newvisit>${icon('plus')} 심방 잡기</button></h2>

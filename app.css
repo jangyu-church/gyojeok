@@ -579,3 +579,6 @@ body { background: var(--bg); color: var(--ink); }
 :root:not([data-theme="dark"]) .nav button.on { color: #fff; }
 .nav button { position: relative; }
 .nav button.on::after { content: ""; position: absolute; top: 0; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: currentColor; }
+
+/* 검색창: 날짜 카드와 오늘 심방 사이 */
+.today-hero + .home-search { margin-top: 16px; }
