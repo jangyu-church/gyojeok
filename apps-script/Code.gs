@@ -70,7 +70,8 @@ const SETTINGS = [
   ['groups', '목장목록', '1목장,2목장,3목장'],
   ['relations', '관계목록', '세대주,배우자,자녀,부모,형제자매,손자녀,기타'],
   ['statuses', '상태목록', '재적,새가족,장기결석,이탈,전출,별세'],
-  ['visitTypes', '심방구분', '가정심방,대심방,병원심방,상담,전화심방,새가족심방']
+  ['visitTypes', '심방구분', '가정심방,대심방,병원심방,상담,전화심방,새가족심방'],
+  ['mokjangSheet', '목장편성시트', '']
 ];
 
 /* ---------------- 최초 설정 ---------------- */
@@ -135,6 +136,7 @@ function doPost(e) {
       case 'batch': return json_({ ok: true, data: withLock_(function () { return batch_(req.ops || [], me); }) });
       case 'saveSettings': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveSettings_(req.settings || {}); }) });
       case 'saveUser': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveUser_(req.user || {}); }) });
+      case 'mokjangPull': need_(me, 'admin'); return json_({ ok: true, data: mokjangPull_() });
       case 'changePassword': return json_({ ok: true, data: withLock_(function () { return changePassword_(me, req.oldPassword, req.newPassword); }) });
       case 'geocode': return json_({ ok: true, data: geocode_(req.address) });
       case 'groups': return json_({ ok: true, data: groups_() });
@@ -511,6 +513,42 @@ function removeCalendarEvents_(ids) {
 }
 
 /* ---------------- 목장(소그룹) 명단 — 다른 앱 연동용 ---------------- */
+
+/* ---------------- 목장 앱(목장 편성 시트) 연동: 읽기만 ---------------- */
+
+function sheetIdFrom_(url) {
+  const m = String(url || '').match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+  return m ? m[1] : String(url || '').trim();
+}
+
+function mokjangPull_() {
+  const id = sheetIdFrom_(readSettings_().mokjangSheet);
+  if (!id) throw new Error('설정에서 목장 편성 시트 주소를 먼저 넣어 주세요.');
+  let ss;
+  try { ss = SpreadsheetApp.openById(id); }
+  catch (e) { throw new Error('목장 편성 시트를 열 수 없습니다. 주소를 확인하고, Apps Script에서 authorize 를 한 번 실행해 권한을 허용해 주세요.'); }
+  const read = function (name) {
+    const sh = ss.getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return [];
+    const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
+    const h = v[0];
+    return v.slice(1).filter(function (r) { return r.some(String); }).map(function (r) {
+      const o = {}; h.forEach(function (k, i) { o[k] = r[i]; }); return o;
+    });
+  };
+  const groups = read('목장').map(function (r) { return { order: r['순서'] || '', name: r['목장'] || '', leader: r['목자'] || '' }; })
+    .filter(function (g) { return g.name; });
+  const members = read('목장원').map(function (r) {
+    return { id: r['ID'] || '', name: r['이름'] || '', group: r['목장'] || '', kind: r['구분'] || '', phone: r['연락처'] || '', status: r['상태'] || '', removed: r['삭제일'] || '' };
+  }).filter(function (m) { return m.name; });
+  return { title: ss.getName(), groups: groups, members: members, at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') };
+}
+
+// Apps Script 편집기에서 한 번 실행: 다른 시트(목장 편성)를 읽을 권한 허용
+function authorize() {
+  const id = sheetIdFrom_(readSettings_().mokjangSheet) || SpreadsheetApp.getActiveSpreadsheet().getId();
+  Logger.log('권한 확인: ' + SpreadsheetApp.openById(id).getName());
+}
 
 function groups_() {
   const members = readTable_('members').filter(function (m) {

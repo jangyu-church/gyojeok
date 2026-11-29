@@ -121,7 +121,8 @@
     groups: '1목장,2목장,3목장',
     relations: '세대주,배우자,자녀,부모,형제자매,손자녀,기타',
     statuses: '재적,새가족,장기결석,이탈,전출,별세',
-    visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방'
+    visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방',
+    mokjangSheet: ''
   };
   const INACTIVE = ['이탈', '전출', '별세'];
 
@@ -233,6 +234,13 @@
           store.set(this.KEY, db); return u;
         }
         case 'changePassword': return true;
+        case 'mokjangPull': {
+          // 데모용 가상 목장 편성
+          const ms = db.members;
+          return { title: '목장 편성 (데모)', at: '데모', groups: [{ name: '1목장', leader: ms[0].name }, { name: '2목장', leader: ms[3].name }, { name: '3목장', leader: ms[10].name }, { name: '새가족목장', leader: '' }],
+            members: ms.map((m, i) => ({ id: 'K' + i, name: m.name, group: i === 2 ? '1목장' : i === 12 ? '2목장' : m.group, phone: m.phone, status: '' }))
+              .concat([{ id: 'KX', name: '편성만있음', group: '새가족목장', phone: '', status: '' }, { id: 'KY', name: '빠진분', group: '1목장', removed: '2026-11-01' }]) };
+        }
         case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
         case 'batch': {
           if (!db.notes) db.notes = [];
@@ -1971,6 +1979,12 @@
         <button class="btn soft block" data-clean>${icon('sliders')} 교적 정리 열기</button>
       </div>
       <div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('users')} 목장 앱 연동</div>
+        <div>목장 앱(목장 편성 시트)의 명단과 비교해, 교적부의 목장을 편성대로 맞춥니다. 목장 앱 쪽은 읽기만 합니다.</div>
+        <div class="field"><label>목장 편성 시트 주소</label><input class="input" data-mokurl value="${esc(s.mokjangSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
+        <button class="btn soft block" data-mok>${icon('refresh')} 목장 편성과 맞추기</button>
+      </div>
+      <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 교인 명단 가져오기</div>
         <div>디모데 등에서 내려받은 엑셀 명단을 한 번에 등록합니다. 같은 가족은 자동으로 한 세대로 묶습니다.</div>
         <button class="btn soft block" data-import>${icon('plus')} 엑셀로 가져오기</button>
@@ -2032,6 +2046,15 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    $('[data-mok]', v).addEventListener('click', async () => {
+      const url = $('[data-mokurl]', v).value.trim();
+      if (!url) { toast('목장 편성 시트 주소를 넣어 주세요'); $('[data-mokurl]', v).focus(); return; }
+      if (url !== (S.settings.mokjangSheet || '')) {
+        const saved = await run(() => API.call('saveSettings', { settings: { mokjangSheet: url } }));
+        S.settings = { ...DEFAULT_SETTINGS, ...saved };
+      }
+      openMokjangSync();
+    });
     $('[data-clean]', v).addEventListener('click', openCleanup);
   }
 
@@ -2082,6 +2105,107 @@
       installPrompt.prompt();
       try { await installPrompt.userChoice; } catch (e) { /* 무시 */ }
       installPrompt = null; renderView();
+    });
+  }
+
+  /* ====================== 목장 앱 연동 (목장 편성 → 교적부) ====================== */
+  const mokRemoved = x => !!x.removed || /삭제|제외|빠짐|이탈|탈퇴/.test(x.status || '');
+  function matchMokjang(data) {
+    const act = S.members.filter(m => !INACTIVE.includes(m.status));
+    const byName = {};
+    act.forEach(m => { const k = m.name.replace(/\s/g, ''); (byName[k] = byName[k] || []).push(m); });
+    const tail = p => digits(p).slice(-8);
+    const res = { change: [], same: [], onlyMok: [], ambiguous: [], notInMok: [] };
+    const used = new Set(), amb = new Set();
+    data.members.filter(x => !mokRemoved(x)).forEach(x => {
+      const nm = String(x.name).replace(/\s/g, '');
+      let c = byName[nm] || [];
+      if (c.length > 1 && tail(x.phone)) { const c2 = c.filter(m => tail(m.phone) && tail(m.phone) === tail(x.phone)); if (c2.length) c = c2; }
+      if (!c.length) { res.onlyMok.push(x); return; }
+      if (c.length > 1) { res.ambiguous.push({ x, c }); c.forEach(m => amb.add(m.id)); return; }
+      const m = c[0];
+      used.add(m.id);
+      ((m.group || '') === (x.group || '') ? res.same : res.change).push({ m, x });
+    });
+    res.notInMok = act.filter(m => m.group && !used.has(m.id) && !amb.has(m.id));
+    return res;
+  }
+
+  function openMokjangSync() {
+    let data = null, plan = null;
+    const chosen = new Set(), clear = new Set();
+    openSheet({
+      title: '목장 편성과 맞추기',
+      body: `<div data-box><div class="card empty slim"><b>목장 편성 시트를 읽는 중…</b></div></div>`,
+      onMount: async el => {
+        const box = $('[data-box]', el);
+        try {
+          data = await API.call('mokjangPull');
+        } catch (e) {
+          box.innerHTML = `<div class="notice">${esc(e.message)}</div>`;
+          return;
+        }
+        plan = matchMokjang(data);
+        plan.change.forEach(p => chosen.add(p.m.id));
+        const draw = () => {
+          const row = (inner, id, set) => `<label class="clean-row ${set.has(id) ? 'sel' : ''}"><input type="checkbox" data-set="${set === chosen ? 'c' : 'x'}" data-id="${esc(id)}" ${set.has(id) ? 'checked' : ''}><span class="cr-main">${inner}</span></label>`;
+          const curGroups = list('groups');
+          const mokGroups = data.groups.map(g => g.name);
+          const sameList = curGroups.join(',') === mokGroups.join(',');
+          box.innerHTML = `
+            <div class="card fieldset" style="margin-bottom:12px">
+              <div class="legend">${icon('users')} ${esc(data.title)}</div>
+              <div class="mh-row"><div><b>${data.groups.length}</b><span>목장</span></div><div><b>${data.members.filter(x => !mokRemoved(x)).length}</b><span>목장원</span></div><div><b>${plan.same.length}</b><span>이미 같음</span></div><div><b>${plan.change.length}</b><span>다름</span></div></div>
+              <div class="tip">목장 편성 시트는 읽기만 합니다. 목장 앱에는 아무 변화가 없습니다. (${esc(data.at)} 기준)</div>
+            </div>
+
+            <h2 class="sec">목장이 다른 분 <span class="count">${plan.change.length}명</span></h2>
+            <div class="tip" style="margin:-6px 4px 8px">체크한 분은 교적부 목장을 목장 편성대로 바꿉니다.</div>
+            <div class="card clean-list">${plan.change.map(p => row(`<b>${esc(p.m.name)}</b> <span class="muted">${esc(p.m.office || '')}</span><span class="cr-sub">교적부 ${esc(p.m.group || '없음')} → <b style="color:var(--primary)">${esc(p.x.group || '없음')}</b></span>`, p.m.id, chosen)).join('') || '<div class="muted" style="padding:14px">없습니다.</div>'}</div>
+
+            ${plan.notInMok.length ? `<h2 class="sec">교적부엔 목장이 있는데 편성엔 없는 분 <span class="count">${plan.notInMok.length}명</span></h2>
+            <div class="tip" style="margin:-6px 4px 8px">체크하면 이분들의 교적부 목장을 비웁니다. (기본은 그대로 둠)</div>
+            <div class="card clean-list">${plan.notInMok.map(m => row(`<b>${esc(m.name)}</b> <span class="muted">${esc(m.office || '')}</span><span class="cr-sub">교적부 목장: ${esc(m.group)}</span>`, m.id, clear)).join('')}</div>` : ''}
+
+            ${plan.ambiguous.length ? `<h2 class="sec">같은 이름이 여럿 <span class="count">${plan.ambiguous.length}명</span></h2>
+            <div class="card clean-list">${plan.ambiguous.map(a => `<div class="clean-row"><span class="cr-main"><b>${esc(a.x.name)}</b> → 편성 ${esc(a.x.group)}<span class="cr-sub">교적부에 같은 이름 ${a.c.length}명 · 연락처로 구분이 안 됩니다. 그분 교적에서 직접 고쳐 주세요.</span></span></div>`).join('')}</div>` : ''}
+
+            ${plan.onlyMok.length ? `<h2 class="sec">목장 편성에만 있는 분 <span class="count">${plan.onlyMok.length}명</span></h2>
+            <div class="tip" style="margin:-6px 4px 8px">교적부에 없는 이름입니다. 새가족이거나 이름이 다르게 적힌 경우입니다.</div>
+            <div class="card clean-list">${plan.onlyMok.map(x => `<div class="clean-row"><span class="cr-main"><b>${esc(x.name)}</b> <span class="muted">${esc(x.kind || '')}</span><span class="cr-sub">${esc(x.group || '목장 없음')}</span></span></div>`).join('')}</div>` : ''}
+
+            <div class="card fieldset" style="margin-top:16px">
+              <label class="check-line"><input type="checkbox" data-glist ${sameList ? 'disabled' : 'checked'}> 목장 목록도 맞추기 (${mokGroups.length}개${sameList ? ', 이미 같음' : ''})</label>
+            </div>
+            <div class="form-actions"><button class="btn primary" data-apply>${icon('check')} 맞추기 (${chosen.size + clear.size}명)</button></div>`;
+          $$('[data-set]', box).forEach(cb => cb.addEventListener('change', () => {
+            const set = cb.dataset.set === 'c' ? chosen : clear;
+            cb.checked ? set.add(cb.dataset.id) : set.delete(cb.dataset.id);
+            draw();
+          }));
+          $('[data-apply]', box).addEventListener('click', async () => {
+            const rows = [];
+            plan.change.forEach(p => { if (chosen.has(p.m.id)) rows.push({ ...p.m, group: p.x.group }); });
+            plan.notInMok.forEach(m => { if (clear.has(m.id)) rows.push({ ...m, group: '' }); });
+            const glist = $('[data-glist]', box);
+            const doList = glist && glist.checked && !glist.disabled;
+            if (!rows.length && !doList) { toast('바꿀 것이 없습니다'); return; }
+            if (!confirm(`${rows.length}명의 목장을 맞춥니다${doList ? '. 목장 목록도 편성 시트대로 바꿉니다' : ''}. 계속할까요?`)) return;
+            await run(async () => {
+              for (let i = 0; i < rows.length; i += 80) await batch([{ op: 'upsert', table: 'members', rows: rows.slice(i, i + 80) }]);
+              if (doList) {
+                const extra = [...new Set(S.members.map(m => m.group).filter(g => g && !mokGroups.includes(g)))];
+                const saved = await API.call('saveSettings', { settings: { groups: mokGroups.concat(extra).join(',') } });
+                S.settings = { ...DEFAULT_SETTINGS, ...saved };
+              }
+            }, `${rows.length}명의 목장을 맞췄습니다`);
+            plan = matchMokjang(data); chosen.clear(); clear.clear();
+            plan.change.forEach(p => chosen.add(p.m.id));
+            refreshAll(); draw();
+          });
+        };
+        draw();
+      }
     });
   }
 

@@ -594,3 +594,5 @@ body { background: var(--bg); color: var(--ink); }
 .more-btn { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--primary); font-weight: 700; padding: 12px 0 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: .95rem; }
 .more-btn svg.i { transform: rotate(90deg); width: 18px; height: 18px; }
 .more-btn.up svg.i { transform: rotate(-90deg); }
+/* 아주 좁은 화면: 제목 옆 작은 버튼은 아이콘 없이 */
+@media (max-width: 340px) { h2.sec .btn.sm svg.i { display: none; } h2.sec { font-size: 1.05rem; } }
