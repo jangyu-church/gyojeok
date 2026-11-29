@@ -239,7 +239,8 @@
           const ms = db.members;
           return { title: '목장 편성 (데모)', at: '데모', groups: [{ name: '1목장', leader: ms[0].name }, { name: '2목장', leader: ms[3].name }, { name: '3목장', leader: ms[10].name }, { name: '새가족목장', leader: '' }],
             members: ms.map((m, i) => ({ id: 'K' + i, name: m.name, group: i === 2 ? '1목장' : i === 12 ? '2목장' : m.group, phone: m.phone, status: '' }))
-              .concat([{ id: 'KX', name: '편성만있음', group: '새가족목장', phone: '', status: '' }, { id: 'KY', name: '빠진분', group: '1목장', removed: '2026-11-01' }]) };
+              .filter((x, i) => i !== 7)
+              .concat([{ id: 'KX', name: '편성만있음', group: '새가족목장', phone: '', status: '' }, { id: 'KY', name: ms[7].name, group: ms[7].group, removed: '2026-11-01', reason: '이사 · 부산으로 이주' }]) };
         }
         case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
         case 'batch': {
@@ -1703,12 +1704,19 @@
       ['dup', '같은 이름', m => (byName[m.name] || []).length > 1],
       ['odd', '이름 확인', m => /관리자|테스트|test|admin|임시|[0-9]/i.test(m.name) || m.name.length < 2],
       ['novisit', '심방 기록 없음', m => !S.visits.some(v => String(v.memberIds || '').split(',').includes(m.id))],
+      ...(S.mokData ? (() => {
+        const p = matchMokjang(S.mokData);
+        const not = new Set(p.notInMok.map(m => m.id));
+        const out = new Map(p.removedIn.map(r => [r.m.id, r.x]));
+        S.mokOut = out;
+        return [['mokout', '편성에서 빠짐', m => out.has(m.id)], ['nomok', '편성에 없음', m => not.has(m.id)]];
+      })() : (S.settings.mokjangSheet && isAdmin() ? [['mokload', '목장 편성 비교', () => false]] : [])),
       ['inactive', '정리된 교인', null]
     ];
   }
 
-  function openCleanup() {
-    let rule = 'nocontact', q = '';
+  function openCleanup(startRule) {
+    let rule = startRule || 'nocontact', q = '';
     const sel = new Set();
     openSheet({
       title: '교적 정리',
@@ -1736,10 +1744,16 @@
           const active = S.members.filter(m => !INACTIVE.includes(m.status));
           const inactive = S.members.filter(m => INACTIVE.includes(m.status));
           $('[data-chips]', el).innerHTML = rules.map(([k, label, fn]) => {
-            const n = k === 'inactive' ? inactive.length : active.filter(fn).length;
-            return `<button class="chip ${rule === k ? 'on' : ''}" data-rule="${k}">${label} <b>${n}</b></button>`;
+            const n = k === 'inactive' ? inactive.length : k === 'mokload' ? '↻' : active.filter(fn).length;
+            return `<button class="chip ${rule === k ? 'on' : ''} ${k.startsWith('mok') ? 'mok' : ''}" data-rule="${k}">${label} <b>${n}</b></button>`;
           }).join('');
-          $$('[data-rule]', el).forEach(b => b.addEventListener('click', () => { rule = b.dataset.rule; sel.clear(); draw(); }));
+          $$('[data-rule]', el).forEach(b => b.addEventListener('click', async () => {
+            if (b.dataset.rule === 'mokload') {
+              S.mokData = await run(() => API.call('mokjangPull'));
+              rule = 'mokout'; sel.clear(); draw(); return;
+            }
+            rule = b.dataset.rule; sel.clear(); draw();
+          }));
           const fn = (rules.find(r => r[0] === rule) || rules[0])[2];
           const list = (rule === 'inactive' ? inactive : active.filter(fn))
             .filter(m => !q || matchesQuery(m, q))
@@ -1747,7 +1761,9 @@
           $('[data-count]', el).textContent = `${list.length}명`;
           $('[data-list]', el).innerHTML = list.length ? list.map(m => {
             const h = hh(m.householdId);
-            const info = [m.office, [m.district, m.group].filter(Boolean).join('·'), m.phone || (h && h.homePhone) || '연락처 없음'].filter(Boolean).join(' · ');
+            const why = rule === 'mokout' && S.mokOut && S.mokOut.get(m.id);
+            const info = why ? `목장 앱에서 뺌: ${why.reason || '사유 없음'}${why.removed ? ' (' + why.removed + ')' : ''}`
+              : [m.office, [m.district, m.group].filter(Boolean).join('·'), m.phone || (h && h.homePhone) || '연락처 없음'].filter(Boolean).join(' · ');
             return `<label class="clean-row ${sel.has(m.id) ? 'sel' : ''}">
               <input type="checkbox" data-id="${esc(m.id)}" ${sel.has(m.id) ? 'checked' : ''}>
               <span class="cr-main"><b>${esc(m.name)}</b> ${m.status && m.status !== '재적' ? `<span class="badge ${INACTIVE.includes(m.status) ? 'gray' : 'orange'}">${esc(m.status)}</span>` : ''}
@@ -2115,7 +2131,7 @@
     const byName = {};
     act.forEach(m => { const k = m.name.replace(/\s/g, ''); (byName[k] = byName[k] || []).push(m); });
     const tail = p => digits(p).slice(-8);
-    const res = { change: [], same: [], onlyMok: [], ambiguous: [], notInMok: [] };
+    const res = { change: [], same: [], onlyMok: [], ambiguous: [], notInMok: [], removedIn: [] };
     const used = new Set(), amb = new Set();
     data.members.filter(x => !mokRemoved(x)).forEach(x => {
       const nm = String(x.name).replace(/\s/g, '');
@@ -2128,6 +2144,14 @@
       ((m.group || '') === (x.group || '') ? res.same : res.change).push({ m, x });
     });
     res.notInMok = act.filter(m => m.group && !used.has(m.id) && !amb.has(m.id));
+    // 목장 편성에서 삭제 처리된 목장원과 이름(·연락처)이 같은, 아직 교적부에 남아 있는 분
+    const removed = data.members.filter(mokRemoved);
+    act.forEach(m => {
+      if (used.has(m.id)) return;
+      const nm = m.name.replace(/\s/g, '');
+      const hit = removed.filter(x => String(x.name).replace(/\s/g, '') === nm && (!tail(x.phone) || !tail(m.phone) || tail(x.phone) === tail(m.phone)));
+      if (hit.length) res.removedIn.push({ m, x: hit[0] });
+    });
     return res;
   }
 
@@ -2141,6 +2165,7 @@
         const box = $('[data-box]', el);
         try {
           data = await API.call('mokjangPull');
+          S.mokData = data;
         } catch (e) {
           box.innerHTML = `<div class="notice">${esc(e.message)}</div>`;
           return;
@@ -2163,14 +2188,20 @@
             <div class="tip" style="margin:-6px 4px 8px">체크한 분은 교적부 목장을 목장 편성대로 바꿉니다.</div>
             <div class="card clean-list">${plan.change.map(p => row(`<b>${esc(p.m.name)}</b> <span class="muted">${esc(p.m.office || '')}</span><span class="cr-sub">교적부 ${esc(p.m.group || '없음')} → <b style="color:var(--primary)">${esc(p.x.group || '없음')}</b></span>`, p.m.id, chosen)).join('') || '<div class="muted" style="padding:14px">없습니다.</div>'}</div>
 
-            ${plan.notInMok.length ? `<h2 class="sec">교적부엔 목장이 있는데 편성엔 없는 분 <span class="count">${plan.notInMok.length}명</span></h2>
-            <div class="tip" style="margin:-6px 4px 8px">체크하면 이분들의 교적부 목장을 비웁니다. (기본은 그대로 둠)</div>
-            <div class="card clean-list">${plan.notInMok.map(m => row(`<b>${esc(m.name)}</b> <span class="muted">${esc(m.office || '')}</span><span class="cr-sub">교적부 목장: ${esc(m.group)}</span>`, m.id, clear)).join('')}</div>` : ''}
+            ${plan.notInMok.length ? `<h2 class="sec">편성에 없는 분 <span class="count">${plan.notInMok.length}명</span></h2>
+            <div class="tip" style="margin:-6px 4px 8px">교적부엔 목장이 있는데 목장 편성엔 없는 분입니다. 체크하면 교적부 목장을 비웁니다.</div>
+            <div class="card clean-list">${plan.notInMok.map(m => row(`<b>${esc(m.name)}</b> <span class="muted">${esc(m.office || '')}</span><span class="cr-sub">교적부 목장: ${esc(m.group)}</span>`, m.id, clear)).join('')}</div>
+            <button class="btn block" style="margin-top:10px" data-toclean="nomok">${icon('sliders')} 교적 정리에서 정리하기</button>` : ''}
+            ${plan.removedIn.length ? `<h2 class="sec">편성에서 빠진 분 <span class="count">${plan.removedIn.length}명</span></h2>
+            <div class="tip" style="margin:-6px 4px 8px">목장 앱에서 삭제 처리했지만 교적부에는 아직 교인으로 남아 있는 분입니다.</div>
+            <div class="card clean-list">${plan.removedIn.slice(0, 8).map(p => `<div class="clean-row"><span class="cr-main"><b>${esc(p.m.name)}</b> <span class="muted">${esc(p.m.office || '')}</span><span class="cr-sub">${esc(p.x.reason || '빼는 사유 없음')}${p.x.removed ? ' · ' + esc(p.x.removed) : ''}</span></span></div>`).join('')}
+              ${plan.removedIn.length > 8 ? `<div class="muted" style="padding:10px 14px">… 외 ${plan.removedIn.length - 8}명</div>` : ''}</div>
+            <button class="btn block" style="margin-top:10px" data-toclean="mokout">${icon('sliders')} 교적 정리에서 정리하기</button>` : ''}
 
             ${plan.ambiguous.length ? `<h2 class="sec">같은 이름이 여럿 <span class="count">${plan.ambiguous.length}명</span></h2>
             <div class="card clean-list">${plan.ambiguous.map(a => `<div class="clean-row"><span class="cr-main"><b>${esc(a.x.name)}</b> → 편성 ${esc(a.x.group)}<span class="cr-sub">교적부에 같은 이름 ${a.c.length}명 · 연락처로 구분이 안 됩니다. 그분 교적에서 직접 고쳐 주세요.</span></span></div>`).join('')}</div>` : ''}
 
-            ${plan.onlyMok.length ? `<h2 class="sec">목장 편성에만 있는 분 <span class="count">${plan.onlyMok.length}명</span></h2>
+            ${plan.onlyMok.length ? `<h2 class="sec">편성에만 있는 분 <span class="count">${plan.onlyMok.length}명</span></h2>
             <div class="tip" style="margin:-6px 4px 8px">교적부에 없는 이름입니다. 새가족이거나 이름이 다르게 적힌 경우입니다.</div>
             <div class="card clean-list">${plan.onlyMok.map(x => `<div class="clean-row"><span class="cr-main"><b>${esc(x.name)}</b> <span class="muted">${esc(x.kind || '')}</span><span class="cr-sub">${esc(x.group || '목장 없음')}</span></span></div>`).join('')}</div>` : ''}
 
@@ -2183,6 +2214,7 @@
             cb.checked ? set.add(cb.dataset.id) : set.delete(cb.dataset.id);
             draw();
           }));
+          $$('[data-toclean]', box).forEach(b => b.addEventListener('click', () => openCleanup(b.dataset.toclean)));
           $('[data-apply]', box).addEventListener('click', async () => {
             const rows = [];
             plan.change.forEach(p => { if (chosen.has(p.m.id)) rows.push({ ...p.m, group: p.x.group }); });

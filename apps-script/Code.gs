@@ -539,7 +539,7 @@ function mokjangPull_() {
   const groups = read('목장').map(function (r) { return { order: r['순서'] || '', name: r['목장'] || '', leader: r['목자'] || '' }; })
     .filter(function (g) { return g.name; });
   const members = read('목장원').map(function (r) {
-    return { id: r['ID'] || '', name: r['이름'] || '', group: r['목장'] || '', kind: r['구분'] || '', phone: r['연락처'] || '', status: r['상태'] || '', removed: r['삭제일'] || '' };
+    return { id: r['ID'] || '', name: r['이름'] || '', group: r['목장'] || '', kind: r['구분'] || '', phone: r['연락처'] || '', status: r['상태'] || '', removed: r['삭제일'] || '', reason: [r['삭제사유'], r['삭제메모']].filter(String).join(' · ') };
   }).filter(function (m) { return m.name; });
   return { title: ss.getName(), groups: groups, members: members, at: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm') };
 }

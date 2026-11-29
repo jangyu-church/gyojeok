@@ -596,3 +596,5 @@ body { background: var(--bg); color: var(--ink); }
 .more-btn.up svg.i { transform: rotate(-90deg); }
 /* 아주 좁은 화면: 제목 옆 작은 버튼은 아이콘 없이 */
 @media (max-width: 340px) { h2.sec .btn.sm svg.i { display: none; } h2.sec { font-size: 1.05rem; } }
+
+.chip.mok { border-color: var(--primary); }
