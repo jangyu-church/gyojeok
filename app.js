@@ -425,7 +425,7 @@
     const out = [];
     S.members.forEach(m => {
       if (INACTIVE.includes(m.status) || !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '')) return;
-      if (Number(m.birth.slice(0, 4)) >= t0.getFullYear() - 1 && age(m.birth) < 1) return;   // 임시로 들어간 날짜로 보임
+      if (age(m.birth) < 2) return;   // 0~1세로 계산되면 생일이 잘못 들어간 경우가 대부분이라 뺌
       const [, mm, dd] = m.birth.split('-').map(Number);
       let d = new Date(t0.getFullYear(), mm - 1, dd);
       if (d < t0) d = new Date(t0.getFullYear() + 1, mm - 1, dd);
@@ -1802,7 +1802,7 @@
       ['all', '전체', () => true],
       ['nocontact', '연락처 없음', m => !digits(m.phone) && !digits(hh(m.householdId)?.homePhone)],
       ['noaddr', '주소 없음', m => !(hh(m.householdId)?.address)],
-      ['nobirth', '생일 없음·이상', m => !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || (Number(m.birth.slice(0, 4)) >= y - 1 && age(m.birth) < 1)],
+      ['nobirth', '생일 없음·이상', m => !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || age(m.birth) < 2],
       ['absent', '장기결석', m => m.status === '장기결석'],
       ['dup', '같은 이름', m => (byName[m.name] || []).length > 1],
       ['odd', '이름 확인', m => /관리자|테스트|test|admin|임시|[0-9]/i.test(m.name) || m.name.length < 2],
