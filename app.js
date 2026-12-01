@@ -6,7 +6,8 @@
   'use strict';
 
   const CFG = window.GYOJEOK_CONFIG || {};
-  const DEMO = !CFG.API_URL;
+  const FIRE = !!(CFG.FIREBASE && window.GyojeokFB);   // 파이어베이스(구글 로그인) 사용
+  const DEMO = !CFG.API_URL && !FIRE;
   const KAKAO_KEY = (CFG.KAKAO_JS_KEY || '').trim();
 
   /* ====================== 유틸 ====================== */
@@ -156,6 +157,14 @@
   const API = {
     async call(action, payload = {}) {
       if (DEMO) return Demo.call(action, payload);
+      if (FIRE) {
+        try {
+          return await window.GyojeokFB.call(action, action === 'mokjangPull' ? { settings: S.settings } : payload);
+        } catch (e) {
+          if (e && e.auth) { logout(true); throw new Error('다시 로그인해 주세요.'); }
+          throw e;
+        }
+      }
       let res;
       try {
         res = await fetch(CFG.API_URL, {
@@ -698,7 +707,7 @@
     const sub = [m.district, m.group, head && head.id !== m.id ? `${m.relation || '가족'} · ${head.name}` : (m.relation || '')].filter(Boolean).join(' · ');
     const statusBadge = m.status && m.status !== '재적' ? `<span class="badge ${m.status === '새가족' ? 'green' : 'gray'}">${esc(m.status)}</span>` : '';
     return `<li class="card mcard" data-id="${esc(m.id)}">
-      <div class="avatar ${m.gender === '여' ? 'f' : ''}">${esc(m.name.slice(0, 1))}</div>
+      ${avatarHtml(m)}
       <div class="info">
         <div class="name">${esc(m.name)} ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''} ${statusBadge}</div>
         <div class="sub">${esc(sub) || '&nbsp;'}</div>
@@ -742,6 +751,37 @@
     }));
   }
 
+  /* ====================== 교인 사진 ====================== */
+  // 사진을 긴 변 300px, 50KB 안팎 JPEG 로 줄여서 교인 정보 안(photo)에 저장
+  async function shrinkPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 열 수 없습니다.')); i.src = url; });
+      const sc = Math.min(1, 300 / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+      let q = 0.86, out = c.toDataURL('image/jpeg', q);
+      while (out.length * 0.75 > 52000 && q > 0.35) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
+      return out;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const avatarHtml = (m, cls = '') => m.photo
+    ? `<div class="avatar photo ${cls}"><img src="${esc(m.photo)}" alt="${esc(m.name)}"></div>`
+    : `<div class="avatar ${cls} ${m.gender === '여' ? 'f' : ''}">${esc((m.name || '?').slice(0, 1))}</div>`;
+  function pickPhoto(m) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.addEventListener('change', async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      let photo;
+      try { photo = await shrinkPhoto(f); } catch (e) { toast(e.message); return; }
+      await run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...mem(m.id), photo }] }]), `사진을 저장했습니다 (${Math.round(photo.length * 0.75 / 1024)}KB)`);
+    });
+    inp.click();
+  }
+
   /* ====================== 교인 상세 ====================== */
   function openMember(id) {
     const m = mem(id);
@@ -772,7 +812,9 @@
     const mapHref = h && h.lat ? kakaoMap(m.name + ' 댁', h.lat, h.lng) : (addr ? kakaoSearch(h.address) : '');
     $('.sheet-body', el).innerHTML = `
       <div class="card hero">
-        <div class="avatar lg ${m.gender === '여' ? 'f' : ''}">${esc(m.name.slice(0, 1))}</div>
+        <div class="hero-photo">${avatarHtml(m, 'lg')}
+          ${canEdit() ? (m.photo ? `<button class="photo-btn" data-photo>${icon('edit')} 사진 바꾸기</button>` : `<button class="photo-btn add" data-photo>${icon('plus')} 사진 추가하기</button>`) : ''}
+        </div>
         <div>
           <div class="nm">${esc(m.name)}</div>
           <div class="tags">
@@ -821,6 +863,13 @@
         </div>`).join('') : `<div class="card empty"><b>심방 기록이 없습니다</b>‘심방 잡기’로 약속을 잡아 보세요.</div>`}
       </div>`;
     $('[data-fam]', el)?.addEventListener('click', () => openFamilyForm(m.householdId));
+    $('[data-photo]', el)?.addEventListener('click', () => {
+      if (m.photo && confirm('사진을 지울까요?\n(‘취소’를 누르면 새 사진을 고릅니다)')) {
+        run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...m, photo: '' }] }]), '사진을 지웠습니다');
+        return;
+      }
+      pickPhoto(m);
+    });
     $('[data-newvisit]', el).addEventListener('click', () => openVisitForm(null, { memberId: m.id }));
     $$('[data-mid]', el).forEach(x => x.addEventListener('click', () => { if (x.dataset.mid !== m.id) openMember(x.dataset.mid); }));
     $$('[data-vid]', el).forEach(x => x.addEventListener('click', () => openVisitForm(x.dataset.vid)));
@@ -1983,7 +2032,7 @@
       <div class="card fieldset me-card" style="margin-bottom:16px">
         <div class="legend">${icon('users')} ${esc(S.me.name)} <span class="badge">${ROLES[S.me.role] || ''}</span></div>
         <div class="btn-row">
-          <button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>
+          ${FIRE ? `<div class="tip" style="flex-basis:100%">${esc(S.me.email || '')} 구글 계정으로 로그인됨</div>` : `<button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>`}
           ${isAdmin() ? `<button class="btn soft" data-users>${icon('users')} 사용자 관리</button>` : ''}
         </div>
       </div>
@@ -1994,6 +2043,14 @@
         <div>연락처·주소가 없는 분, 오래 안 나오는 분, 잘못 들어간 이름을 골라 한꺼번에 ‘이탈’ 등으로 바꾸거나 지웁니다.</div>
         <button class="btn soft block" data-clean>${icon('sliders')} 교적 정리 열기</button>
       </div>
+      ${FIRE ? `<div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('refresh')} 구글 시트에서 옮겨오기</div>
+        <div>예전 교적부(구글 시트)의 교인·세대·심방·메모·설정을 파이어베이스로 옮깁니다. 교인 번호(memberId)와 목장·구역 칸은 그대로 유지되고, 이미 넣은 사진은 지워지지 않습니다. 여러 번 해도 겹치지 않습니다.</div>
+        <div class="field"><label>예전 교적부 서버 주소</label><input class="input" data-legurl value="${esc(CFG.LEGACY_API_URL || '')}"></div>
+        <div class="field"><label>예전 교적부 비밀번호 (담임)</label><input class="input" type="password" data-legpw autocomplete="off"></div>
+        <button class="btn soft block" data-migrate>${icon('refresh')} 옮겨오기</button>
+        <div data-migmsg></div>
+      </div>` : ''}
       <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 목장 앱 연동</div>
         <div>목장 앱(목장 편성 시트)의 명단과 비교해, 교적부의 목장을 편성대로 맞춥니다. 목장 앱 쪽은 읽기만 합니다.</div>
@@ -2062,6 +2119,23 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    $('[data-migrate]', v)?.addEventListener('click', async () => {
+      const url = $('[data-legurl]', v).value.trim(), password = $('[data-legpw]', v).value;
+      const msg = $('[data-migmsg]', v);
+      if (!url || !password) { toast('예전 서버 주소와 비밀번호를 넣어 주세요'); return; }
+      if (!confirm('예전 구글 시트의 교적을 파이어베이스로 옮깁니다. 계속할까요?')) return;
+      busy(true);
+      try {
+        const r = await window.GyojeokFB.migrate({ url, password, onProgress: t => { msg.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">${esc(t)}</div>`; } });
+        const done = `✔ 교인 ${r.members}명 · 세대 ${r.households} · 심방 ${r.visits} · 메모 ${r.notes}건을 옮겼습니다.`;
+        await load(); go('settings');
+        const m2 = $('[data-migmsg]');
+        if (m2) m2.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">${esc(done)}</div>`;
+        toast(done);
+      } catch (e) {
+        msg.innerHTML = `<div class="notice">${esc(e.message)}</div>`;
+      } finally { busy(false); }
+    });
     $('[data-mok]', v).addEventListener('click', async () => {
       const url = $('[data-mokurl]', v).value.trim();
       if (!url) { toast('목장 편성 시트 주소를 넣어 주세요'); $('[data-mokurl]', v).focus(); return; }
@@ -2260,11 +2334,12 @@
       $('[data-list]', el).innerHTML = users.map(u => `<button class="user-row ${u.active === '0' ? 'off' : ''}" data-uid="${esc(u.id)}">
           <div class="avatar">${esc((u.name || '?')[0])}</div>
           <div class="ur-main"><b>${esc(u.name)}</b> ${u.id === S.me.id ? '<span class="badge green">나</span>' : ''}
-            <span class="ur-sub">${u.id === 'owner' ? '아이디 없음 · 비밀번호로 로그인' : '아이디 ' + esc(u.loginId)}${u.active === '0' ? ' · 사용 중지' : ''}</span></div>
+            <span class="ur-sub">${u.id === 'owner' ? '아이디 없음 · 비밀번호로 로그인' : (FIRE ? '' : '아이디 ') + esc(u.loginId)}${u.active === '0' ? ' · 사용 중지' : ''}</span></div>
           <span class="badge ${u.role === 'admin' ? '' : u.role === 'staff' ? 'green' : 'gray'}">${ROLES[u.role] || u.role}</span>
         </button>`).join('');
       $$('[data-uid]', el).forEach(b => b.addEventListener('click', () => {
-        if (b.dataset.uid === 'owner') { toast('담임(관리자) 계정은 ‘비밀번호 변경’에서 비밀번호만 바꿉니다'); return; }
+        if (b.dataset.uid === 'owner' || (FIRE && b.dataset.uid === S.me.id)) {
+          if (FIRE) { toast('담임(관리자) 본인 계정입니다'); return; } toast('담임(관리자) 계정은 ‘비밀번호 변경’에서 비밀번호만 바꿉니다'); return; }
         openUserForm(S.users.find(u => u.id === b.dataset.uid));
       }));
     }
@@ -2279,12 +2354,13 @@
         <div class="card fieldset">
           <div class="grid2">
             <div class="field"><label>이름 <span class="req">*</span></label><input class="input" name="name" value="${esc(u.name)}" placeholder="예: 김은혜 전도사"></div>
-            <div class="field"><label>아이디 <span class="req">*</span></label><input class="input" name="loginId" value="${esc(u.loginId)}" placeholder="영문·숫자 (예: kim)" autocapitalize="none" spellcheck="false"></div>
+            <div class="field"><label>${FIRE ? '구글 이메일' : '아이디'} <span class="req">*</span></label><input class="input" name="loginId" value="${esc(u.loginId)}" placeholder="${FIRE ? 'name@gmail.com' : '영문·숫자 (예: kim)'}" autocapitalize="none" spellcheck="false" ${FIRE ? 'type="email"' : ''}></div>
           </div>
           <div class="field"><label>권한</label>
             <div class="seg">${Object.entries(ROLES).map(([k, l]) => `<label><input type="radio" name="role" value="${k}" ${u.role === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
           </div>
-          <div class="field"><label>${isNew ? '처음 비밀번호' : '비밀번호 새로 정하기'} ${isNew ? '<span class="req">*</span>' : ''}</label>
+          ${FIRE ? `<div class="notice" style="margin:0">구글 로그인을 쓰므로 비밀번호는 없습니다. <b>파이어베이스 보안 규칙의 이메일 목록</b>에도 이 이메일을 추가해야 들어올 수 있습니다.</div>` : ''}
+          <div class="field" ${FIRE ? 'hidden' : ''}><label>${isNew ? '처음 비밀번호' : '비밀번호 새로 정하기'} ${isNew ? '<span class="req">*</span>' : ''}</label>
             <input class="input" name="password" type="text" placeholder="${isNew ? '4자 이상' : '비워 두면 그대로'}" autocomplete="new-password">
             <div class="tip">처음 비밀번호를 그분께 알려 드리고, 로그인 후 ‘설정 → 비밀번호 변경’에서 바꾸게 하세요.</div>
           </div>
@@ -2300,7 +2376,7 @@
           const saved = await run(() => API.call('saveUser', { user: data }), '저장했습니다');
           const i = S.users.findIndex(x => x.id === saved.id);
           if (i >= 0) S.users[i] = saved; else S.users.push(saved);
-          if (!S.users.some(x => x.id === 'owner')) S.users.unshift({ id: 'owner', loginId: '', name: S.me.id === 'owner' ? S.me.name : '담임목사', role: 'admin', active: '1' });
+          if (!FIRE && !S.users.some(x => x.id === 'owner')) S.users.unshift({ id: 'owner', loginId: '', name: S.me.id === 'owner' ? S.me.name : '담임목사', role: 'admin', active: '1' });
           refreshAll();
           closeSheet();
         });
@@ -2353,6 +2429,23 @@
 
   /* ====================== 로그인 · 시작 ====================== */
   function showLogin(msg = '') {
+    if (FIRE) {
+      $('#root').innerHTML = `
+        <div class="login"><div class="card" id="loginForm">
+          <div class="logo">${icon('users')}</div>
+          <h1>${esc(CFG.CHURCH_NAME || '교적부')}</h1>
+          <p>교회에서 허락한 구글 계정으로 들어갑니다</p>
+          <div class="err">${esc(msg)}</div>
+          <button class="btn primary block google-btn" data-google><span class="g">G</span> Google 계정으로 로그인</button>
+        </div></div>`;
+      $('[data-google]').addEventListener('click', async () => {
+        busy(true);
+        try { await window.GyojeokFB.signIn(); await load(); }
+        catch (err) { $('.err').textContent = err.message; }
+        finally { busy(false); }
+      });
+      return;
+    }
     $('#root').innerHTML = `
       <div class="login"><form class="card" id="loginForm">
         <div class="logo">${icon('users')}</div>
@@ -2382,7 +2475,9 @@
   }
 
   function logout(silent) {
-    if (!silent && S.token) API.call('logout').catch(() => {});
+    S.view = 'home';
+    if (FIRE) window.GyojeokFB.signOut().catch(() => {});
+    else if (!silent && S.token) API.call('logout').catch(() => {});
     S.token = null;
     store.del('gj_token');
     S.households = []; S.members = []; S.visits = []; S.notes = [];
@@ -2394,6 +2489,7 @@
     busy(true);
     try {
       const d = await API.call('bootstrap');
+      if (d.me && d.me.needsSetup) { showSetup(d.me); return; }
       S.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
       Object.keys(S.settings).forEach(k => { if (S.settings[k] === '' && DEFAULT_SETTINGS[k] && /s$/.test(k)) S.settings[k] = DEFAULT_SETTINGS[k]; });
       S.households = d.households || [];
@@ -2405,12 +2501,42 @@
       S.users = d.users || [];
       renderShell();
     } catch (e) {
+      if (FIRE) { showLogin(e.message); return; }
       if (S.token || DEMO) $('#root').innerHTML = `<div class="empty" style="padding-top:30vh"><b>데이터를 불러오지 못했습니다</b>${esc(e.message)}<br><br><button class="btn primary" onclick="location.reload()">다시 시도</button></div>`;
     } finally { busy(false); }
   }
 
-  function start() {
+  function showSetup(me) {
+    $('#root').innerHTML = `
+      <div class="login"><form class="card" id="setupForm">
+        <div class="logo">${icon('check')}</div>
+        <h1>처음 사용 설정</h1>
+        <p>${esc(me.email)} 계정을 교적부 <b>관리자</b>로 등록합니다.</p>
+        <input class="input" name="nm" placeholder="표시할 이름 (예: 담임목사)" value="담임목사" required>
+        <div class="err"></div>
+        <button class="btn primary block" type="submit">관리자로 등록하고 시작</button>
+        <button class="btn block" type="button" data-out style="margin-top:8px">다른 계정으로 로그인</button>
+      </form></div>`;
+    const f = $('#setupForm');
+    $('[data-out]', f).addEventListener('click', () => logout());
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      busy(true);
+      try { await window.GyojeokFB.claimOwner(f.nm.value.trim()); await load(); }
+      catch (err) { $('.err', f).textContent = err.message; }
+      finally { busy(false); }
+    });
+  }
+
+  async function start() {
     showAppViewBar();
+    if (FIRE) {
+      try {
+        const u = await window.GyojeokFB.ready();
+        if (u) load(); else showLogin();
+      } catch (e) { showLogin('파이어베이스에 연결하지 못했습니다: ' + e.message); }
+      return;
+    }
     if (DEMO || S.token) load(); else showLogin();
   }
   start();

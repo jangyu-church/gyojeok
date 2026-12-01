@@ -1,0 +1,286 @@
+/* 교적부 — Firebase(Firestore + 구글 로그인) 저장소
+ *
+ * config.js 에 FIREBASE 설정이 있으면 구글 시트(Apps Script) 대신 이 파일이 자료를 저장합니다.
+ * 앱(app.js)은 예전과 같은 요청 이름(bootstrap, batch, saveSettings …)으로 이 파일을 부릅니다.
+ *
+ * 저장 위치 (보안 규칙의 match /members/{document=**} 안에 모두 들어감)
+ *   members/{memberId}                       교인 한 분 (memberId 는 바뀌지 않는 고유 번호)
+ *   members/_gyojeok/households/{세대ID}       세대(주소)
+ *   members/_gyojeok/visits/{심방ID}           심방·상담
+ *   members/_gyojeok/notes/{메모ID}            메모
+ *   members/_gyojeok/config/settings          설정
+ *   members/_gyojeok/config/owner             담임(관리자) 계정
+ *   members/_gyojeok/staff/{이메일}            함께 쓰는 사람과 권한
+ * users 보관함은 읽지도 쓰지도 않습니다.
+ */
+(() => {
+  'use strict';
+  const CFG = window.GYOJEOK_CONFIG || {};
+  if (!CFG.FIREBASE) return;
+
+  const V = '10.12.2';
+  const ROOT = ['members', '_gyojeok'];
+  const SUB = { households: 'households', visits: 'visits', notes: 'notes', staff: 'staff' };
+  const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+  let F = null, app, auth, db, me = null, sheetsToken = null, sheetsTokenAt = 0;
+
+  async function load() {
+    if (F) return F;
+    const [a, au, fs] = await Promise.all([
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`),
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`),
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`)
+    ]);
+    F = { ...a, ...au, ...fs };
+    app = F.initializeApp(CFG.FIREBASE);
+    auth = F.getAuth(app);
+    try { await F.setPersistence(auth, F.browserLocalPersistence); } catch (e) { /* 기본값 사용 */ }
+    try {
+      db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+    } catch (e) { db = F.getFirestore(app); }
+    return F;
+  }
+
+  const sub = name => F.collection(db, ...ROOT, SUB[name]);
+  const subDoc = (name, id) => F.doc(db, ...ROOT, SUB[name], String(id));
+  const cfgDoc = id => F.doc(db, ...ROOT, 'config', id);
+  const memberDoc = id => F.doc(db, 'members', String(id));
+  const docRef = (table, id) => table === 'members' ? memberDoc(id) : subDoc(table, id);
+  const now = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const clean = o => { const r = {}; Object.keys(o || {}).forEach(k => { if (o[k] !== undefined && k !== 'ownerName') r[k] = o[k] == null ? '' : o[k]; }); return r; };
+  const mail = () => (auth.currentUser && auth.currentUser.email || '').toLowerCase();
+
+  function friendly(e) {
+    const c = (e && e.code) || '';
+    if (c.includes('permission-denied')) return new Error('이 구글 계정은 교적부를 쓸 수 있도록 허락되어 있지 않습니다. (파이어베이스 보안 규칙의 이메일 목록에 추가해야 합니다)');
+    if (c.includes('unavailable')) return new Error('인터넷 연결을 확인해 주세요.');
+    if (c.includes('unauthorized-domain')) return new Error('이 주소는 파이어베이스 로그인 허용 도메인에 없습니다. (Authentication → 설정 → 승인된 도메인)');
+    if (c.includes('popup-closed') || c.includes('cancelled-popup')) return new Error('로그인 창이 닫혔습니다. 다시 눌러 주세요.');
+    return e instanceof Error ? e : new Error(String(e));
+  }
+
+  /* ---------- 로그인 ---------- */
+  async function ready() {
+    await load();
+    try { await F.getRedirectResult(auth); } catch (e) { /* 무시 */ }
+    await new Promise(res => { const off = F.onAuthStateChanged(auth, () => { off(); res(); }); });
+    return auth.currentUser;
+  }
+
+  async function signIn() {
+    await load();
+    const p = new F.GoogleAuthProvider();
+    p.setCustomParameters({ prompt: 'select_account' });
+    try {
+      await F.signInWithPopup(auth, p);
+    } catch (e) {
+      const c = e && e.code || '';
+      if (c.includes('popup-blocked') || c.includes('operation-not-supported')) { await F.signInWithRedirect(auth, p); return; }
+      throw friendly(e);
+    }
+  }
+
+  async function signOut() { await load(); me = null; sheetsToken = null; await F.signOut(auth); }
+
+  // 내 이름·권한 정하기. 담임(관리자)은 처음 들어온 허락된 계정이 등록합니다.
+  async function whoami() {
+    const email = mail();
+    let owner;
+    try { owner = await F.getDoc(cfgDoc('owner')); } catch (e) { throw friendly(e); }
+    if (!owner.exists()) return { email, needsSetup: true };
+    const o = owner.data();
+    if ((o.email || '').toLowerCase() === email) return { id: email, email, name: o.name || '담임목사', role: 'admin' };
+    const s = await F.getDoc(subDoc('staff', email));
+    if (!s.exists()) return { id: email, email, name: auth.currentUser.displayName || email, role: 'viewer', unregistered: true };
+    const d = s.data();
+    if (d.active === '0') throw new Error('사용이 중지된 계정입니다. 관리자에게 문의해 주세요.');
+    return { id: email, email, name: d.name || email, role: d.role || 'viewer' };
+  }
+
+  async function claimOwner(name) {
+    await load();
+    const email = mail();
+    const ref = cfgDoc('owner');
+    await F.runTransaction(db, async t => {
+      const cur = await t.get(ref);
+      if (cur.exists()) throw new Error('이미 관리자가 등록되어 있습니다.');
+      t.set(ref, { email, name: name || '담임목사', at: now() });
+      t.set(subDoc('staff', email), { email, name: name || '담임목사', role: 'admin', active: '1', updated: now() });
+    }).catch(e => { throw friendly(e); });
+  }
+
+  /* ---------- 읽기 ---------- */
+  const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
+
+  async function bootstrap() {
+    me = await whoami();
+    if (me.needsSetup) return { me };
+    const [mem, hh, vis, nts, st, staff] = await Promise.all([
+      F.getDocs(F.collection(db, 'members')),
+      F.getDocs(sub('households')),
+      F.getDocs(sub('visits')),
+      F.getDocs(sub('notes')),
+      F.getDoc(cfgDoc('settings')),
+      F.getDocs(sub('staff'))
+    ]).catch(e => { throw friendly(e); });
+    const users = rows(staff).map(u => ({ id: u.email || u.id, loginId: u.email || u.id, name: u.name, role: u.role, active: u.active || '1' }));
+    const names = {}; users.forEach(u => { names[u.id] = u.name; });
+    const isMine = r => (r.owner || '').toLowerCase() === me.id;
+    return {
+      me,
+      settings: st.exists() ? st.data() : {},
+      members: rows(mem).filter(m => !m.id.startsWith('_')).map(m => ({ ...m, memberId: m.memberId || m.id })),
+      households: rows(hh),
+      // 심방: 내 것 (관리자는 전체), 메모: 내 것만
+      visits: rows(vis).filter(v => me.role === 'admin' || isMine(v)).map(v => ({ ...v, ownerName: names[(v.owner || '').toLowerCase()] || '' })),
+      notes: rows(nts).filter(isMine),
+      users: me.role === 'admin' ? users : []
+    };
+  }
+
+  /* ---------- 쓰기 ---------- */
+  async function commit(writes) {
+    for (let i = 0; i < writes.length; i += 400) {
+      const b = F.writeBatch(db);
+      writes.slice(i, i + 400).forEach(w => w.del ? b.delete(w.ref) : b.set(w.ref, w.data, { merge: true }));
+      await b.commit().catch(e => { throw friendly(e); });
+    }
+  }
+
+  async function batch(ops) {
+    if (!me) me = await whoami();
+    const can = me.role === 'admin' || me.role === 'staff';
+    const out = { households: [], members: [], visits: [], notes: [] };
+    const writes = [];
+    ops.forEach(op => {
+      if (!SUB[op.table] && op.table !== 'members') throw new Error('이 표는 바꿀 수 없습니다: ' + op.table);
+      if ((op.table === 'members' || op.table === 'households') && !can) throw new Error('이 일을 할 권한이 없습니다.');
+      if (op.op === 'remove') {
+        (op.ids || []).forEach(id => writes.push({ ref: docRef(op.table, id), del: true }));
+      } else {
+        (op.rows || []).forEach(r => {
+          const row = clean({ ...r, updated: now() });
+          if (op.table === 'members') row.memberId = row.memberId || row.id;   // 바뀌지 않는 고유 번호
+          if (op.table === 'visits' || op.table === 'notes') {
+            const o = (row.owner || '').toLowerCase();
+            row.owner = !o || o === 'owner' ? me.id : o;
+          }
+          writes.push({ ref: docRef(op.table, row.id), data: row });
+          out[op.table].push(row);
+        });
+      }
+    });
+    await commit(writes);
+    return out;
+  }
+
+  async function saveSettings(s) {
+    if (!me) me = await whoami();
+    if (me.role !== 'admin') throw new Error('이 일을 할 권한이 없습니다.');
+    const ref = cfgDoc('settings');
+    await F.setDoc(ref, clean(s), { merge: true }).catch(e => { throw friendly(e); });
+    const d = await F.getDoc(ref);
+    return d.data();
+  }
+
+  async function saveUser(u) {
+    if (!me) me = await whoami();
+    if (me.role !== 'admin') throw new Error('이 일을 할 권한이 없습니다.');
+    const email = String(u.loginId || '').trim().toLowerCase();
+    if (!u.name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('이름과 구글 이메일 주소를 정확히 적어 주세요.');
+    const row = { email, name: String(u.name).trim(), role: ['admin', 'staff', 'viewer'].includes(u.role) ? u.role : 'staff', active: u.active === '0' ? '0' : '1', updated: now() };
+    const writes = [{ ref: subDoc('staff', email), data: row }];
+    if (u.id && u.id !== email) writes.push({ ref: subDoc('staff', u.id), del: true });
+    await commit(writes);
+    return { id: email, loginId: email, name: row.name, role: row.role, active: row.active };
+  }
+
+  /* ---------- 목장 편성 시트 읽기 (구글 시트 읽기 권한을 한 번 더 받음) ---------- */
+  async function sheetsAccess() {
+    if (sheetsToken && Date.now() - sheetsTokenAt < 50 * 60 * 1000) return sheetsToken;
+    const p = new F.GoogleAuthProvider();
+    p.addScope(SHEETS_SCOPE);
+    p.setCustomParameters({ login_hint: mail() });
+    const res = await F.reauthenticateWithPopup(auth.currentUser, p).catch(e => { throw friendly(e); });
+    const cred = F.GoogleAuthProvider.credentialFromResult(res);
+    if (!cred || !cred.accessToken) throw new Error('구글 시트 읽기 권한을 받지 못했습니다.');
+    sheetsToken = cred.accessToken; sheetsTokenAt = Date.now();
+    return sheetsToken;
+  }
+
+  async function mokjangPull(settings) {
+    const m = String(settings.mokjangSheet || '').match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+    const id = m ? m[1] : String(settings.mokjangSheet || '').trim();
+    if (!id) throw new Error('설정에서 목장 편성 시트 주소를 먼저 넣어 주세요.');
+    const token = await sheetsAccess();
+    const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
+    const get = async url => {
+      const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 403 && /disabled|not been used/i.test(JSON.stringify(j))) throw new Error('구글 클라우드에서 "Google Sheets API"를 켜야 합니다. (파이어베이스 프로젝트와 같은 프로젝트)');
+        if (r.status === 404) throw new Error('목장 편성 시트를 찾을 수 없습니다. 주소를 확인해 주세요.');
+        throw new Error('목장 편성 시트를 읽지 못했습니다: ' + ((j.error && j.error.message) || r.status));
+      }
+      return j;
+    };
+    const meta = await get(`${base}?fields=properties.title`);
+    const vals = await get(`${base}/values:batchGet?ranges=${encodeURIComponent('목장')}&ranges=${encodeURIComponent('목장원')}&valueRenderOption=FORMATTED_VALUE`);
+    const table = i => {
+      const v = (vals.valueRanges[i] && vals.valueRanges[i].values) || [];
+      const h = v[0] || [];
+      return v.slice(1).filter(r => r.some(x => String(x).trim())).map(r => { const o = {}; h.forEach((k, j) => { o[k] = r[j] == null ? '' : String(r[j]); }); return o; });
+    };
+    return {
+      title: meta.properties.title,
+      at: now(),
+      groups: table(0).map(r => ({ order: r['순서'] || '', name: r['목장'] || '', leader: r['목자'] || '' })).filter(g => g.name),
+      members: table(1).map(r => ({ id: r['ID'] || '', name: r['이름'] || '', group: r['목장'] || '', kind: r['구분'] || '', phone: r['연락처'] || '', status: r['상태'] || '', removed: r['삭제일'] || '', reason: [r['삭제사유'], r['삭제메모']].filter(Boolean).join(' · ') })).filter(x => x.name)
+    };
+  }
+
+  /* ---------- 구글 시트(예전 교적부)에서 옮겨오기 ---------- */
+  async function migrate({ url, password, onProgress }) {
+    if (!me) me = await whoami();
+    if (me.role !== 'admin') throw new Error('관리자만 옮길 수 있습니다.');
+    const ask = async (action, extra) => {
+      const r = await fetch(url, { method: 'POST', body: JSON.stringify(Object.assign({ action }, extra)) });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error === 'AUTH' ? '예전 교적부 로그인이 풀렸습니다.' : j.error);
+      return j.data;
+    };
+    onProgress && onProgress('예전 교적부(구글 시트)에 접속하는 중…');
+    const { token } = await ask('login', { loginId: '', password });
+    const d = await ask('bootstrap', { token });
+    const own = o => { const x = String(o || '').toLowerCase(); return !x || x === 'owner' ? me.id : x; };
+    const writes = [];
+    (d.members || []).forEach(m => writes.push({ ref: memberDoc(m.id), data: clean({ ...m, memberId: m.id }) }));   // 목장·구역 등 칸 그대로
+    (d.households || []).forEach(h => writes.push({ ref: subDoc('households', h.id), data: clean(h) }));
+    (d.visits || []).forEach(v => writes.push({ ref: subDoc('visits', v.id), data: clean({ ...v, owner: own(v.owner), legacyOwner: v.owner || '' }) }));
+    (d.notes || []).forEach(n => writes.push({ ref: subDoc('notes', n.id), data: clean({ ...n, owner: own(n.owner) }) }));
+    if (d.settings) writes.push({ ref: cfgDoc('settings'), data: clean(d.settings) });
+    onProgress && onProgress(`옮기는 중… (${writes.length}건)`);
+    await commit(writes);
+    try { await ask('logout', { token }); } catch (e) { /* 무시 */ }
+    return { members: (d.members || []).length, households: (d.households || []).length, visits: (d.visits || []).length, notes: (d.notes || []).length };
+  }
+
+  /* ---------- 앱이 부르는 창구 ---------- */
+  async function call(action, p = {}) {
+    await load();
+    if (!auth.currentUser) throw Object.assign(new Error('AUTH'), { auth: true });
+    switch (action) {
+      case 'bootstrap': return bootstrap();
+      case 'batch': return batch(p.ops || []);
+      case 'saveSettings': return saveSettings(p.settings || {});
+      case 'saveUser': return saveUser(p.user || {});
+      case 'mokjangPull': return mokjangPull(p.settings || {});
+      case 'geocode': return null;
+      case 'logout': return signOut();
+      case 'changePassword': throw new Error('구글 계정으로 로그인하므로 교적부 비밀번호는 없습니다.');
+      default: throw new Error('알 수 없는 요청: ' + action);
+    }
+  }
+
+  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, email: () => auth && auth.currentUser && auth.currentUser.email };
+})();

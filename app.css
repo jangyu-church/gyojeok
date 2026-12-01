@@ -598,3 +598,13 @@ body { background: var(--bg); color: var(--ink); }
 @media (max-width: 340px) { h2.sec .btn.sm svg.i { display: none; } h2.sec { font-size: 1.05rem; } }
 
 .chip.mok { border-color: var(--primary); }
+
+/* ---------- 교인 사진 ---------- */
+.avatar.photo { padding: 0; overflow: hidden; background: var(--soft); }
+.avatar.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero-photo { display: flex; flex-direction: column; align-items: center; gap: 8px; flex: none; }
+.photo-btn { border: 1.5px solid var(--line); background: var(--card); color: var(--primary); border-radius: 99px; padding: 5px 10px; font-size: .78rem; font-weight: 800; display: inline-flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; }
+.photo-btn svg.i { width: 14px; height: 14px; }
+.photo-btn.add { background: var(--primary); border-color: var(--primary); color: #fff; }
+/* 구글 로그인 버튼 */
+.google-btn .g { width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #4285f4; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; }
