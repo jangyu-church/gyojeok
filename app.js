@@ -1621,7 +1621,7 @@
       let num = '', photo = '';
       for (let i = st; i < end; i++) {
         const row = grid[i] || [];
-        if (!num && /^\d+$/.test(String(row[0] || '').trim())) num = String(row[0]).trim();
+        if (!num) { const c0 = [row[0], row[1]].map(x => String(x || '').trim()).find(x => /^\d+$/.test(x)); if (c0) num = c0; }
         if (!photo) { const pc = row.find(c => String(c).startsWith('[[IMG:')); if (pc) photo = String(pc).slice(6, -2); }
         row.forEach((c, j) => {
           const key = normH(c);
@@ -1741,6 +1741,23 @@
     });
     return grid.map(row => Array.from(row || [], v => v ?? ''));
   }
+  // 카드 표에서 교인 사진 주소 찾기
+  const isIconSrc = s => /\.gif(\?|$)/i.test(s) || /(^|\/)(x|icon|ico|blank|spacer|btn|bullet|arrow|star)[^/]*\.(png|jpe?g)$/i.test(s) || /noimage|no_image|nophoto|no_photo|default_?(user|photo)/i.test(s);
+  function bgUrl(el) { const m = String(el.getAttribute('style') || '').match(/background(?:-image)?\s*:[^;]*url\(\s*['"]?([^'")]+)/i) || [null, el.getAttribute('background')]; return m[1] || ''; }
+  function cardPhoto(t) {
+    const imgs = Array.from(t.querySelectorAll('img')).map(i => ({ src: i.getAttribute('src') || i.getAttribute('data-src') || '', cell: i.closest('td') })).filter(x => x.src && !/^javascript:/i.test(x.src));
+    const inPhotoCell = imgs.find(x => x.cell && /img|photo|pic|사진/i.test(x.cell.id || x.cell.className || '') && !isIconSrc(x.src));
+    if (inPhotoCell) return inPhotoCell.src;
+    const firstReal = imgs.find(x => !isIconSrc(x.src));
+    if (firstReal) return firstReal.src;
+    const bg = Array.from(t.querySelectorAll('[style*="url"],[background]')).map(bgUrl).find(u => u && !isIconSrc(u));
+    return bg || '';
+  }
+  function photoDiag(t) {
+    const imgs = Array.from(t.querySelectorAll('img')).map(i => (i.getAttribute('src') || i.getAttribute('data-src') || '(src 없음)').slice(0, 80));
+    const bgs = Array.from(t.querySelectorAll('[style*="url"],[background]')).map(bgUrl).filter(Boolean).map(u => '배경:' + u.slice(0, 80));
+    return imgs.concat(bgs);
+  }
   function ownCells(tbl) { return Array.from(tbl.rows).flatMap(tr => Array.from(tr.cells)); }
   function htmlToGrids(text) {
     const doc = new DOMParser().parseFromString(text, 'text/html');
@@ -1750,13 +1767,24 @@
     if (cards.length) {
       const grid = [];
       cards.forEach(t => {
+        // 카드 하나만 감싸는 가장 바깥 범위 (사진·번호가 한 겹 바깥 칸에 있는 경우)
+        let scope = t;
+        for (let el = t.parentElement; el && el.tagName !== 'BODY'; el = el.parentElement) {
+          if (Array.from(el.querySelectorAll('td,th')).filter(td => normH(td.textContent) === '이름직분').length > 1) break;
+          scope = el;
+        }
         const outer = t.parentElement && t.parentElement.closest('tr');
         let num = '';
-        if (outer && !t.contains(outer)) {
-          const el = outer.querySelector('[id$="lblNumber"]');
-          num = el ? el.textContent.trim() : (Array.from(outer.cells).map(td => td.textContent.trim()).find(x => /^\d+$/.test(x)) || '');
-        }
-        tableToGrid(t).forEach((row, i) => grid.push(num ? [i === 0 ? num : ''].concat(row) : row));
+        const lbl = scope.querySelector('[id$="lblNumber"]');
+        if (lbl) num = lbl.textContent.trim();
+        else if (outer && !t.contains(outer)) num = Array.from(outer.cells).map(td => td.textContent.trim()).find(x => /^\d+$/.test(x)) || '';
+        const photo = cardPhoto(scope);
+        if (!S.photoDiag) S.photoDiag = photoDiag(scope);
+        tableToGrid(t).forEach((row, i) => {
+          const r = num ? [i === 0 ? num : ''].concat(row) : row.slice();
+          if (i === 1 && photo) r.push('[[IMG:' + photo + ']]');
+          grid.push(r);
+        });
       });
       return [grid];
     }
@@ -1988,6 +2016,7 @@
             if (!src) return;
             found++; sample = sample || src;
             let m = numIdx >= 0 ? byNum[String(row[numIdx] || '').trim()] : null;
+            if (m && m.name.replace(/\s/g, '') !== get(row, 'name').replace(/\s/g, '')) m = null;   // 번호가 같아도 이름이 다르면 버림
             if (!m) {
               let c = byName[get(row, 'name').replace(/\s/g, '')] || [];
               if (c.length > 1) c = c.filter(x => tail(x.phone) && tail(x.phone) === tail(get(row, 'phone')));
@@ -1999,7 +2028,15 @@
         };
         const photoCard = () => {
           const t = photoTargets();
-          if (!t.found) return '';
+          if (!t.found) {
+            if (!cardMode) return '';
+            const diag = S.photoDiag || [];
+            return `<div class="card fieldset" style="margin-top:16px">
+              <div class="legend">${icon('users')} 디모데 사진을 찾지 못했습니다</div>
+              <div class="tip">첫 카드 안에서 찾은 그림: ${diag.length ? diag.map(esc).join(' · ') : '그림이 하나도 없습니다 (사진 없이 내려받은 파일일 수 있습니다)'}</div>
+              <div class="tip">이 칸을 사진으로 찍어 보내 주시면 맞춰 드립니다.</div>
+            </div>`;
+          }
           const todo = t.list.filter(x => photoAll || !x.m.photo);
           return `<div class="card fieldset" style="margin-top:16px" data-photocard>
             <div class="legend">${icon('users')} 디모데 사진 ${t.found}장</div>
@@ -2020,13 +2057,18 @@
             const btn = $('[data-photogo]', card); btn.disabled = true;
             const prog = $('[data-photoprog]', card);
             let done = 0, fail = 0, lastErr = '';
-            const ready = [];
+            const ready = [], seen = new Map();
             const flush = async () => { if (ready.length) { const part = ready.splice(0); await batch([{ op: 'upsert', table: 'members', rows: part }]); } };
             for (let i = 0; i < todo.length; i += 3) {
               await Promise.all(todo.slice(i, i + 3).map(async x => {
-                try { const photo = await photoFromSrc(x.src); ready.push({ ...mem(x.m.id), photo }); done++; }
+                try { const photo = await photoFromSrc(x.src); seen.set(photo, (seen.get(photo) || 0) + 1); ready.push({ ...mem(x.m.id), photo }); done++; }
                 catch (e) { fail++; lastErr = e.message; }
               }));
+              // 서로 다른 분인데 사진이 모두 똑같으면 '사진 없음' 기본 그림 → 저장하지 않고 멈춤
+              if (done >= 3 && seen.size === 1) {
+                prog.innerHTML = `<div class="notice">디모데가 사진 대신 똑같은 기본 그림만 보냈습니다. 디모데에 로그인해야 사진을 받을 수 있는 것 같습니다. 저장하지 않고 멈췄습니다.</div>`;
+                btn.disabled = false; return;
+              }
               prog.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">사진 받는 중… ${done + fail}/${todo.length}</div>`;
               if (ready.length >= 15) await flush().catch(e => { lastErr = e.message; });
             }
@@ -2088,6 +2130,7 @@
           busy(true);
           try {
             await loadXLSX();
+            S.photoDiag = null;
             const wb = await readWorkbook(f);
             const grids = wb.grids || wb.SheetNames.map(name => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' }));
             // 머리글을 찾을 수 있는 첫 시트 사용
