@@ -538,9 +538,10 @@
       if (!q) { hres.innerHTML = ''; return; }
       const found = S.members.filter(m => !INACTIVE.includes(m.status) && matchesQuery(m, q)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
       hres.innerHTML = found.length
-        ? `<li class="muted" style="padding:0 4px;font-weight:600">${found.length}명 찾음</li>` + found.slice(0, 50).map(memberCard).join('') + (found.length > 50 ? `<li class="muted" style="padding:4px">… 더 있습니다. 검색어를 조금 더 적어 주세요.</li>` : '')
+        ? `<li class="muted" style="padding:0 4px;font-weight:600">${found.length}명 찾음</li>` + found.slice(0, 50).map(m => memberCard(m, { visit: true })).join('') + (found.length > 50 ? `<li class="muted" style="padding:4px">… 더 있습니다. 검색어를 조금 더 적어 주세요.</li>` : '')
         : `<li class="card empty slim"><b>찾는 분이 없습니다</b>이름 한 글자, 초성(ㄱㅇㅎ), 전화 끝 4자리로도 찾을 수 있습니다.</li>`;
-      $$('.mcard', hres).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
+      $$('.mcard', hres).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn, .visitbtn')) openMember(li.dataset.id); }));
+      $$('[data-visit]', hres).forEach(bt => bt.addEventListener('click', e => { e.stopPropagation(); openVisitForm(null, { memberId: bt.dataset.visit, date: today() }); }));
     };
     hq.addEventListener('input', () => { S.homeQ = hq.value; drawSearch(); });
     drawSearch();
@@ -701,7 +702,7 @@
     }).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   }
 
-  function memberCard(m) {
+  function memberCard(m, opts = {}) {
     const h = hh(m.householdId);
     const head = h ? headOf(h.id) : null;
     const sub = [m.district, m.group, head && head.id !== m.id ? `${m.relation || '가족'} · ${head.name}` : (m.relation || '')].filter(Boolean).join(' · ');
@@ -712,6 +713,7 @@
         <div class="name">${esc(m.name)} ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''} ${statusBadge}</div>
         <div class="sub">${esc(sub) || '&nbsp;'}</div>
       </div>
+      ${opts.visit ? `<button class="visitbtn" data-visit="${esc(m.id)}" aria-label="${esc(m.name)} 심방 잡기">${icon('cal')}<span>심방</span></button>` : ''}
       <a class="callbtn ${m.phone ? '' : 'off'}" href="tel:${esc(digits(m.phone))}" aria-label="${esc(m.name)}에게 전화">${icon('phone')}</a>
     </li>`;
   }
@@ -843,6 +845,7 @@
             ${m.baptism ? `<span class="badge ${m.baptism === '미세례' ? 'gray' : 'green'}">${esc(m.baptism)}</span>` : ''}
             ${m.status ? `<span class="badge ${m.status === '재적' ? 'gray' : m.status === '새가족' ? 'green' : 'orange'}">${esc(m.status)}</span>` : ''}
           </div>
+          ${m.status === '새가족' && canEdit() ? `<button class="btn soft sm" style="margin-top:10px" data-graduate>${icon('check')} 새가족 마치기</button>` : ''}
         </div>
       </div>
 
@@ -884,6 +887,10 @@
         </div>`).join('') : `<div class="card empty"><b>심방 기록이 없습니다</b>‘심방 잡기’로 약속을 잡아 보세요.</div>`}
       </div>`;
     $('[data-fam]', el)?.addEventListener('click', () => openFamilyForm(m.householdId));
+    $('[data-graduate]', el)?.addEventListener('click', async () => {
+      if (!confirm(`${m.name} 님을 새가족에서 일반 교인(재적)으로 바꿀까요?`)) return;
+      await run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...m, status: '재적', newcomerEnd: today() }] }]), '재적으로 바꿨습니다');
+    });
     $('[data-photo]', el)?.addEventListener('click', () => {
       if (m.photo && confirm('사진을 지울까요?\n(‘취소’를 누르면 새 사진을 고릅니다)')) {
         run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...m, photo: '' }] }]), '사진을 지웠습니다');
@@ -1803,6 +1810,7 @@
       ['nocontact', '연락처 없음', m => !digits(m.phone) && !digits(hh(m.householdId)?.homePhone)],
       ['noaddr', '주소 없음', m => !(hh(m.householdId)?.address)],
       ['nobirth', '생일 없음·이상', m => !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || age(m.birth) < 2],
+      ['newcomer', '새가족', m => m.status === '새가족'],
       ['absent', '장기결석', m => m.status === '장기결석'],
       ['dup', '같은 이름', m => (byName[m.name] || []).length > 1],
       ['odd', '이름 확인', m => /관리자|테스트|test|admin|임시|[0-9]/i.test(m.name) || m.name.length < 2],
@@ -1884,7 +1892,7 @@
           all.onchange = () => { list.forEach(m => all.checked ? sel.add(m.id) : sel.delete(m.id)); draw(); };
           // 바꿀 상태 목록
           const sts = [...new Set(list_statuses())];
-          $('[data-to]', el).innerHTML = sts.map(s => `<option ${s === (rule === 'inactive' ? '재적' : '이탈') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+          $('[data-to]', el).innerHTML = sts.map(s => `<option ${s === (rule === 'inactive' || rule === 'newcomer' ? '재적' : '이탈') ? 'selected' : ''}>${esc(s)}</option>`).join('');
           bar();
         };
         const list_statuses = () => { const l = list('statuses'); ['재적', '이탈', '장기결석', '전출', '별세'].forEach(s => { if (!l.includes(s)) l.push(s); }); return l; };

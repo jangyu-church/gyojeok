@@ -608,3 +608,11 @@ body { background: var(--bg); color: var(--ink); }
 .photo-btn.add { background: var(--primary); border-color: var(--primary); color: #fff; }
 /* 구글 로그인 버튼 */
 .google-btn .g { width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #4285f4; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 찾기 결과의 심방 버튼 */
+.visitbtn { flex: none; height: 56px; min-width: 56px; padding: 0 10px; border: 0; border-radius: 16px; background: var(--primary-2); color: var(--primary); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-weight: 800; font-size: .72rem; cursor: pointer; }
+.visitbtn svg.i { width: 22px; height: 22px; }
+@media (max-width: 400px) { .visitbtn { height: 50px; min-width: 48px; padding: 0 6px; } }
+.hero { flex-wrap: wrap; }
+.hero > div:last-child { min-width: 0; flex: 1 1 140px; }
+.hero [data-graduate] { max-width: 100%; }
