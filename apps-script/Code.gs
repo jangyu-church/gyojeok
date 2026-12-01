@@ -136,6 +136,7 @@ function doPost(e) {
       case 'batch': return json_({ ok: true, data: withLock_(function () { return batch_(req.ops || [], me); }) });
       case 'saveSettings': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveSettings_(req.settings || {}); }) });
       case 'saveUser': need_(me, 'admin'); return json_({ ok: true, data: withLock_(function () { return saveUser_(req.user || {}); }) });
+      case 'fetchImage': need_(me, 'staff'); return json_({ ok: true, data: fetchImage_(req.url) });
       case 'mokjangPull': need_(me, 'admin'); return json_({ ok: true, data: mokjangPull_() });
       case 'changePassword': return json_({ ok: true, data: withLock_(function () { return changePassword_(me, req.oldPassword, req.newPassword); }) });
       case 'geocode': return json_({ ok: true, data: geocode_(req.address) });
@@ -513,6 +514,19 @@ function removeCalendarEvents_(ids) {
 }
 
 /* ---------------- 목장(소그룹) 명단 — 다른 앱 연동용 ---------------- */
+
+/* ---------------- 디모데 사진 대신 받아 주기 (브라우저가 직접 못 받는 경우) ---------------- */
+function fetchImage_(url) {
+  if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('잘못된 사진 주소입니다.');
+  const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  if (r.getResponseCode() !== 200) throw new Error('사진을 받지 못했습니다 (' + r.getResponseCode() + ')');
+  const b = r.getBlob();
+  const t = b.getContentType() || 'image/jpeg';
+  if (!/^image\//.test(t)) throw new Error('사진 파일이 아닙니다.');
+  const bytes = b.getBytes();
+  if (bytes.length > 3000000) throw new Error('사진이 너무 큽니다.');
+  return 'data:' + t + ';base64,' + Utilities.base64Encode(bytes);
+}
 
 /* ---------------- 목장 앱(목장 편성 시트) 연동: 읽기만 ---------------- */
 

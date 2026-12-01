@@ -265,6 +265,23 @@
     return { members: (d.members || []).length, households: (d.households || []).length, visits: (d.visits || []).length, notes: (d.notes || []).length };
   }
 
+  /* ---------- 예전 구글 시트 서버에 부탁 (디모데 사진 받기) ---------- */
+  let legacyToken = null;
+  async function legacy(action, extra, password) {
+    const url = CFG.LEGACY_API_URL;
+    if (!url) throw new Error('예전 교적부 서버 주소가 없습니다.');
+    const post = async body => { const r = await fetch(url, { method: 'POST', body: JSON.stringify(body) }); return r.json(); };
+    if (!legacyToken) {
+      if (!password) throw Object.assign(new Error('예전 교적부 비밀번호가 필요합니다.'), { needPassword: true });
+      const j = await post({ action: 'login', loginId: '', password });
+      if (!j.ok) throw new Error(j.error);
+      legacyToken = j.data.token;
+    }
+    const j = await post(Object.assign({ action, token: legacyToken }, extra));
+    if (!j.ok) { if (j.error === 'AUTH') legacyToken = null; throw new Error(j.error === 'AUTH' ? '예전 교적부 로그인이 풀렸습니다.' : j.error); }
+    return j.data;
+  }
+
   /* ---------- 앱이 부르는 창구 ---------- */
   async function call(action, p = {}) {
     await load();
@@ -282,5 +299,5 @@
     }
   }
 
-  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, email: () => auth && auth.currentUser && auth.currentUser.email };
+  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email };
 })();

@@ -753,10 +753,31 @@
 
   /* ====================== 교인 사진 ====================== */
   // 사진을 긴 변 300px, 50KB 안팎 JPEG 로 줄여서 교인 정보 안(photo)에 저장
+  const loadImg = (src, cors) => new Promise((res, rej) => { const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 열 수 없습니다.')); i.src = src; });
   async function shrinkPhoto(file) {
     const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 열 수 없습니다.')); i.src = url; });
+    try { return canvasShrink(await loadImg(url)); } finally { URL.revokeObjectURL(url); }
+  }
+  // 디모데 사진: 주소에서 바로 → 안 되면 예전 구글 시트 서버를 거쳐서
+  const DIMODE_BASE = CFG.DIMODE_URL || 'https://jujungangch.dimode.co.kr/WebChurch/';
+  async function photoFromSrc(src) {
+    if (/^data:image\//.test(src)) return canvasShrink(await loadImg(src));
+    const url = new URL(src, DIMODE_BASE).href;
+    try { return canvasShrink(await loadImg(url, true)); } catch (e) { /* 브라우저가 직접 못 받음 → 서버 경유 */ }
+    let data;
+    if (FIRE) {
+      if (!window.GyojeokFB.hasLegacyToken() && !S.legacyPw) {
+        S.legacyPw = prompt('디모데 사진을 받으려면 예전 교적부(구글 시트) 비밀번호가 한 번 필요합니다.') || '';
+        if (!S.legacyPw) throw new Error('비밀번호를 넣지 않아 사진을 받지 못했습니다.');
+      }
+      data = await window.GyojeokFB.legacy('fetchImage', { url }, S.legacyPw);
+    } else {
+      data = await API.call('fetchImage', { url });
+    }
+    return canvasShrink(await loadImg(data));
+  }
+  function canvasShrink(img) {
+    {
       const sc = Math.min(1, 300 / Math.max(img.naturalWidth, img.naturalHeight));
       const w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
       const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -764,7 +785,7 @@
       let q = 0.86, out = c.toDataURL('image/jpeg', q);
       while (out.length * 0.75 > 52000 && q > 0.35) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
       return out;
-    } finally { URL.revokeObjectURL(url); }
+    }
   }
   const avatarHtml = (m, cls = '') => m.photo
     ? `<div class="avatar photo ${cls}"><img src="${esc(m.photo)}" alt="${esc(m.name)}"></div>`
@@ -1487,7 +1508,8 @@
     ['group', '목장', false, ['목장', '셀', '소그룹', '목장명', '셀명', '순', '다락방', '속회', '가정교회']],
     ['regDate', '등록일', false, ['등록일', '등록일자', '교회등록일', '등록날짜', '등록년월일']],
     ['status', '교적상태', false, ['상태', '교적상태', '재적상태', '재적구분', '교인구분', '교인상태']],
-    ['memo', '메모', false, ['메모', '비고', '특이사항', '참고', '기타']]
+    ['memo', '메모', false, ['메모', '비고', '특이사항', '참고', '기타']],
+    ['photo', '사진', false, ['사진', '사진주소', 'photo']]
   ];
   const normH = s => String(s || '').replace(/[\s_\-()[\]·.:/]/g, '').toLowerCase();
   const REL_MAP = {
@@ -1592,14 +1614,15 @@
     const starts = [];
     grid.forEach((row, i) => { if (row.some(c => normH(c) === '이름직분')) starts.push(i); });
     if (!starts.length) return null;
-    const out = [['디모데번호', '성명', '직분', '성별', '생년월일', '휴대폰', '집전화', '세대주', '관계', '등록일', '세례', '구역', '목장', '주소', '상세주소', '상태', '메모']];
+    const out = [['디모데번호', '성명', '직분', '성별', '생년월일', '휴대폰', '집전화', '세대주', '관계', '등록일', '세례', '구역', '목장', '주소', '상세주소', '상태', '메모', '사진']];
     starts.forEach((st, k) => {
       const end = k + 1 < starts.length ? starts[k + 1] : grid.length;
       const f = {};
-      let num = '';
+      let num = '', photo = '';
       for (let i = st; i < end; i++) {
         const row = grid[i] || [];
         if (!num && /^\d+$/.test(String(row[0] || '').trim())) num = String(row[0]).trim();
+        if (!photo) { const pc = row.find(c => String(c).startsWith('[[IMG:')); if (pc) photo = String(pc).slice(6, -2); }
         row.forEach((c, j) => {
           const key = normH(c);
           if (!CARD_LABELS.has(key) || f[key] !== undefined) return;
@@ -1662,7 +1685,7 @@
         f['특이사항'] || f['사항'] ? '특이사항: ' + (f['특이사항'] || f['사항']) : '',
         num ? '디모데 번호: ' + num : ''
       ].filter(Boolean).join(' / ');
-      out.push([num, name, office, gender, birth, phone, home, head, relation, regDate, baptism, district, group, address, addressDetail, status, memo]);
+      out.push([num, name, office, gender, birth, phone, home, head, relation, regDate, baptism, district, group, address, addressDetail, status, memo, photo]);
     });
     return out.length > 1 ? out : null;
   }
@@ -1695,6 +1718,9 @@
     const c = td.cloneNode(true);
     c.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
     c.querySelectorAll('script,style').forEach(x => x.remove());
+    const txt = c.textContent.replace(/\s+/g, '');
+    const img = Array.from(td.querySelectorAll('img')).find(i => { const s = i.getAttribute('src') || ''; return s && !/\.gif(\?|$)/i.test(s) && !/icon|blank|spacer|noimage|no_image|nophoto/i.test(s); });
+    if (!txt && img) return '[[IMG:' + img.getAttribute('src') + ']]';
     return c.textContent.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
   }
   function tableToGrid(tbl) {
@@ -1931,13 +1957,84 @@
                 ${plan.households.length > sample.length ? `<div class="tip">… 외 ${plan.households.length - sample.length}세대</div>` : ''}
               </div>
             </div>
+            ${photoCard()}
             <div class="form-actions"><button class="btn primary" data-go ${plan.count ? '' : 'disabled'}>${icon('check')} ${plan.count}명 가져오기</button></div>
             <div data-prog></div>`;
+          bindPhotoCard();
           $('[data-repick]', step2).addEventListener('click', e => { e.preventDefault(); pickHeader(); });
           $$('[data-map]', step2).forEach(sel => sel.addEventListener('change', () => { map[sel.dataset.map] = Number(sel.value); render(); }));
           $('[data-go]', step2).addEventListener('click', () => runImport(step2));
         };
 
+        /* ---- 디모데 사진을 교적부에 이미 있는 분께 붙이기 ---- */
+        let photoAll = false;
+        const photoTargets = () => {
+          const pi = map.photo;
+          if (pi === undefined || pi < 0) return { list: [], found: 0, sample: '' };
+          const H = rows[hdr].map(h => normH(h));
+          const numIdx = H.indexOf('디모데번호');
+          const get = (row, k) => (map[k] !== undefined && map[k] >= 0 ? String(row[map[k]] ?? '').trim() : '');
+          const act = S.members.filter(m => !INACTIVE.includes(m.status));
+          const byNum = {}, byName = {};
+          act.forEach(m => {
+            const n = (String(m.memo || '').match(/디모데 번호:\s*(\d+)/) || [])[1];
+            if (n) byNum[n] = m;
+            const k = m.name.replace(/\s/g, ''); (byName[k] = byName[k] || []).push(m);
+          });
+          const tail = p => digits(p).slice(-8);
+          const list = []; let found = 0, sample = '';
+          rows.slice(hdr + 1).forEach(row => {
+            const src = String(row[pi] || '').replace(/^\[\[IMG:|\]\]$/g, '').trim();
+            if (!src) return;
+            found++; sample = sample || src;
+            let m = numIdx >= 0 ? byNum[String(row[numIdx] || '').trim()] : null;
+            if (!m) {
+              let c = byName[get(row, 'name').replace(/\s/g, '')] || [];
+              if (c.length > 1) c = c.filter(x => tail(x.phone) && tail(x.phone) === tail(get(row, 'phone')));
+              if (c.length === 1) m = c[0];
+            }
+            if (m && !list.some(x => x.m.id === m.id)) list.push({ m, src });
+          });
+          return { list, found, sample };
+        };
+        const photoCard = () => {
+          const t = photoTargets();
+          if (!t.found) return '';
+          const todo = t.list.filter(x => photoAll || !x.m.photo);
+          return `<div class="card fieldset" style="margin-top:16px" data-photocard>
+            <div class="legend">${icon('users')} 디모데 사진 ${t.found}장</div>
+            <div>교적부에 이미 있는 분 <b>${t.list.length}명</b>과 짝을 지었습니다. ${t.list.length - t.list.filter(x => x.m.photo).length}명은 아직 사진이 없습니다.</div>
+            <label class="check-line"><input type="checkbox" data-photoall ${photoAll ? 'checked' : ''}> 이미 사진이 있는 분도 바꾸기</label>
+            <div class="tip">교인은 새로 등록하지 않고 사진만 붙입니다. 짝이 안 맞은 분은 교인 화면에서 직접 넣어 주세요. (사진 주소 예: ${esc(t.sample.slice(0, 60))})</div>
+            <button class="btn soft block" data-photogo ${todo.length ? '' : 'disabled'}>${icon('check')} 사진 붙이기 (${todo.length}장)</button>
+            <div data-photoprog></div>
+          </div>`;
+        };
+        const bindPhotoCard = () => {
+          const card = $('[data-photocard]', step2);
+          if (!card) return;
+          $('[data-photoall]', card).addEventListener('change', e => { photoAll = e.target.checked; const fresh = document.createElement('div'); fresh.innerHTML = photoCard(); card.replaceWith(fresh.firstElementChild); bindPhotoCard(); });
+          $('[data-photogo]', card).addEventListener('click', async () => {
+            const todo = photoTargets().list.filter(x => photoAll || !x.m.photo);
+            if (!todo.length || !confirm(`${todo.length}분께 디모데 사진을 붙입니다. 계속할까요?`)) return;
+            const btn = $('[data-photogo]', card); btn.disabled = true;
+            const prog = $('[data-photoprog]', card);
+            let done = 0, fail = 0, lastErr = '';
+            const ready = [];
+            const flush = async () => { if (ready.length) { const part = ready.splice(0); await batch([{ op: 'upsert', table: 'members', rows: part }]); } };
+            for (let i = 0; i < todo.length; i += 3) {
+              await Promise.all(todo.slice(i, i + 3).map(async x => {
+                try { const photo = await photoFromSrc(x.src); ready.push({ ...mem(x.m.id), photo }); done++; }
+                catch (e) { fail++; lastErr = e.message; }
+              }));
+              prog.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">사진 받는 중… ${done + fail}/${todo.length}</div>`;
+              if (ready.length >= 15) await flush().catch(e => { lastErr = e.message; });
+            }
+            await flush().catch(e => { lastErr = e.message; });
+            prog.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${done}분께 사진을 붙였습니다.${fail ? ` ${fail}장은 받지 못했습니다: ${esc(lastErr)}` : ''}</div>`;
+            toast(`${done}분께 사진을 붙였습니다`);
+          });
+        };
         const runImport = async box => {
           if (map.name === undefined || map.name < 0) { toast('이름 칸을 먼저 맞춰 주세요.'); return; }
           if (!confirm(`${plan.count}명(${plan.households.length}세대)을 교적에 등록합니다. 계속할까요?`)) return;
