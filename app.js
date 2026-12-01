@@ -656,7 +656,7 @@
         <select data-f="status" class="${f.status !== 'active' ? 'set' : ''}">
           <option value="active" ${f.status === 'active' ? 'selected' : ''}>현재 교인</option>
           <option value="all" ${f.status === 'all' ? 'selected' : ''}>전체(전출·별세 포함)</option>
-          ${list('statuses').map(s => `<option value="${esc(s)}" ${f.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          ${list('statuses').map(s => `<option value="${esc(s)}" ${f.status === s ? 'selected' : ''}>${esc(statusLabel(s))}</option>`).join('')}
         </select>
       </div>
       <div class="list-head">
@@ -697,7 +697,7 @@
       if (f.status !== 'active' && f.status !== 'all' && m.status !== f.status) return false;
       if (f.district && m.district !== f.district) return false;
       if (f.group && m.group !== f.group) return false;
-      if (f.office && m.office !== f.office) return false;
+      if (f.office && officeLabel(m) !== f.office) return false;
       return matchesQuery(m, q);
     }).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   }
@@ -710,7 +710,7 @@
     return `<li class="card mcard" data-id="${esc(m.id)}">
       ${avatarHtml(m)}
       <div class="info">
-        <div class="name">${esc(m.name)} ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''} ${statusBadge}</div>
+        <div class="name">${esc(m.name)} <span class="badge">${esc(officeLabel(m))}</span> ${statusBadge}</div>
         <div class="sub">${esc(sub) || '&nbsp;'}</div>
       </div>
       ${opts.visit ? `<button class="visitbtn" data-visit="${esc(m.id)}" aria-label="${esc(m.name)} 심방 잡기">${icon('cal')}<span>심방</span></button>` : ''}
@@ -841,9 +841,9 @@
         <div>
           <div class="nm">${esc(m.name)}</div>
           <div class="tags">
-            ${m.office ? `<span class="badge">${esc(m.office)}</span>` : ''}
+            <span class="badge">${esc(officeLabel(m))}</span>
             ${m.baptism ? `<span class="badge ${m.baptism === '미세례' ? 'gray' : 'green'}">${esc(m.baptism)}</span>` : ''}
-            ${m.status ? `<span class="badge ${m.status === '재적' ? 'gray' : m.status === '새가족' ? 'green' : 'orange'}">${esc(m.status)}</span>` : ''}
+            ${m.status && m.status !== '재적' ? `<span class="badge ${m.status === '새가족' ? 'green' : 'orange'}">${esc(m.status)}</span>` : ''}
           </div>
           ${m.status === '새가족' && canEdit() ? `<button class="btn soft sm" style="margin-top:10px" data-graduate>${icon('check')} 새가족 마치기</button>` : ''}
         </div>
@@ -871,7 +871,7 @@
         ${fam.map(f => `<div class="card fam-item ${f.id === m.id ? 'me' : ''}" data-mid="${esc(f.id)}">
           <span class="rel">${esc(f.relation || '')}</span>
           <span class="nm">${esc(f.name)}</span>
-          ${f.office ? `<span class="badge">${esc(f.office)}</span>` : ''}
+          <span class="badge">${esc(officeLabel(f))}</span>
           ${f.id !== m.id ? icon('right') : ''}
         </div>`).join('')}
       </div>
@@ -888,8 +888,8 @@
       </div>`;
     $('[data-fam]', el)?.addEventListener('click', () => openFamilyForm(m.householdId));
     $('[data-graduate]', el)?.addEventListener('click', async () => {
-      if (!confirm(`${m.name} 님을 새가족에서 일반 교인(재적)으로 바꿀까요?`)) return;
-      await run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...m, status: '재적', newcomerEnd: today() }] }]), '재적으로 바꿨습니다');
+      if (!confirm(`${m.name} 님의 새가족 표시를 마치고 일반 교인으로 바꿀까요?`)) return;
+      await run(() => batch([{ op: 'upsert', table: 'members', rows: [{ ...m, status: '재적', newcomerEnd: today() }] }]), '새가족을 마쳤습니다');
     });
     $('[data-photo]', el)?.addEventListener('click', () => {
       if (m.photo && confirm('사진을 지울까요?\n(‘취소’를 누르면 새 사진을 고릅니다)')) {
@@ -905,8 +905,10 @@
   const statusBadge = s => `<span class="badge ${s === '완료' ? 'green' : s === '취소' ? 'gray' : 'orange'}">${esc(s || '예정')}</span>`;
 
   /* ====================== 2. 가족(세대) 등록·수정 ====================== */
-  const selectHtml = (name, arr, cur, blank = '선택') =>
-    `<select name="${name}"><option value="">${blank}</option>${arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}${cur && !arr.includes(cur) ? `<option selected>${esc(cur)}</option>` : ''}</select>`;
+  const statusLabel = st => st === '재적' ? '일반 교인' : st;
+  const officeLabel = m => m.office || '성도';      // 직분이 비어 있으면 '성도'
+  const selectHtml = (name, arr, cur, blank = '선택', label = x => x) =>
+    `<select name="${name}"><option value="">${blank}</option>${arr.map(x => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(label(x))}</option>`).join('')}${cur && !arr.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(label(cur))}</option>` : ''}</select>`;
 
   function personBlock(p, idx) {
     return `<div class="person" data-pid="${esc(p.id || '')}">
@@ -1059,7 +1061,7 @@
             <div class="field"><label>목장</label>${selectHtml('group', list('groups'), m.group)}</div>
           </div>
           <div class="grid2">
-            <div class="field"><label>상태</label>${selectHtml('status', list('statuses'), m.status || '재적', '선택')}</div>
+            <div class="field"><label>상태</label>${selectHtml('status', list('statuses'), m.status || '재적', '선택', statusLabel)}</div>
             <div class="field"><label>등록일</label><input class="input" name="regDate" type="date" value="${esc(m.regDate)}"></div>
           </div>
           <div class="field"><label>메모</label><textarea name="memo" placeholder="직장, 건강, 특이사항 등">${esc(m.memo)}</textarea></div>
@@ -1892,7 +1894,7 @@
           all.onchange = () => { list.forEach(m => all.checked ? sel.add(m.id) : sel.delete(m.id)); draw(); };
           // 바꿀 상태 목록
           const sts = [...new Set(list_statuses())];
-          $('[data-to]', el).innerHTML = sts.map(s => `<option ${s === (rule === 'inactive' || rule === 'newcomer' ? '재적' : '이탈') ? 'selected' : ''}>${esc(s)}</option>`).join('');
+          $('[data-to]', el).innerHTML = sts.map(s => `<option value="${esc(s)}" ${s === (rule === 'inactive' || rule === 'newcomer' ? '재적' : '이탈') ? 'selected' : ''}>${esc(statusLabel(s))}</option>`).join('');
           bar();
         };
         const list_statuses = () => { const l = list('statuses'); ['재적', '이탈', '장기결석', '전출', '별세'].forEach(s => { if (!l.includes(s)) l.push(s); }); return l; };
@@ -1906,14 +1908,14 @@
           const to = $('[data-to]', el).value;
           const rows = [...sel].map(id => mem(id)).filter(Boolean).map(m => ({ ...m, status: to }));
           if (!rows.length) return;
-          if (!confirm(`${rows.length}명의 상태를 ‘${to}’(으)로 바꿉니다. 계속할까요?`)) return;
+          if (!confirm(`${rows.length}명의 상태를 ‘${statusLabel(to)}’(으)로 바꿉니다. 계속할까요?`)) return;
           await run(async () => {
             for (let i = 0; i < rows.length; i += 80) await batch([{ op: 'upsert', table: 'members', rows: rows.slice(i, i + 80) }]);
             if (!list('statuses').includes(to)) {
               const saved = await API.call('saveSettings', { settings: { statuses: list('statuses').concat(to).join(',') } });
               S.settings = { ...DEFAULT_SETTINGS, ...saved };
             }
-          }, `${rows.length}명을 ‘${to}’(으)로 바꿨습니다`);
+          }, `${rows.length}명을 ‘${statusLabel(to)}’(으)로 바꿨습니다`);
           sel.clear(); draw();
         });
         $('[data-del]', el).addEventListener('click', async () => {
