@@ -2385,7 +2385,8 @@
       try {
         const r = await window.GyojeokFB.buildAllCards((d, n) => show(`<div class="notice" style="background:var(--primary-2);color:var(--primary)">사본 만드는 중… ${d}/${n}</div>`));
         const nm = x => `${esc(x.name)}${x.status && x.status !== '재적' ? ` <span class="muted">(${esc(x.status)})</span>` : ''}`;
-        show(`<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ 교인 ${r.total}명 중 사본 <b>${r.made}개</b>를 만들었습니다.</div>
+        show(`<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ 교인 ${r.total}명 중 사본 <b>${r.made}개</b>를 만들었습니다.<br>
+            <span style="font-weight:500">${r.withMokjang ? '목장도 함께 넣었습니다.' : '목장은 넣지 못했습니다 (보안 규칙이 아직 목장을 받지 않음).'}${r.gone ? ` 이탈·전출·별세 ${r.gone}명은 제외${r.removed ? `(예전 사본 ${r.removed}개 지움)` : ''}.` : ''}</span></div>
           ${r.skipped.length ? `<details class="card-report"><summary>건너뛴 사람 ${r.skipped.length}명 (휴대폰 번호 없음·4자리 미만)</summary><div>${r.skipped.map(x => `${nm(x)} — ${esc(x.reason)}`).join('<br>')}</div></details>` : ''}
           ${r.dups.length ? `<details class="card-report" open><summary>이름·뒤 4자리가 겹친 사람 ${r.dups.reduce((n, g) => n + g.length, 0)}명 (${r.dups.length}쌍) — 사본을 만들지 않음</summary><div>${r.dups.map(g => g.map(nm).join(' · ')).join('<br>')}</div></details>` : ''}`);
         toast(`사본 ${r.made}개를 만들었습니다`);

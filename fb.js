@@ -248,8 +248,10 @@
     const all = rows(snap).filter(m => !m.id.startsWith('_'));
     all.forEach(remember);
     const skipped = [], byId = new Map(), gone = [];
+    let goneN = 0;
     for (const m of all) {
       if (GONE.includes(m.status)) {           // 떠난 분: 예전에 만든 사본이 있으면 지움
+        goneN++;
         const n = cardName(m.name), t = tail4(m.phone);
         if (n && t) gone.push(await sha256hex(n + '|' + t));
         continue;
@@ -275,7 +277,7 @@
     const live = new Set(byId.keys());             // 지금 교적에 있는 분과 겹치는 ID 는 지우지 않음
     const del = [...new Set(gone)].filter(id => !live.has(id));
     if (del.length) await writeCards(del.map(id => ({ ref: cardRef(id), del: true }))).catch(fail);
-    return { total: all.length, made, skipped, dups, removed: del.length, withMokjang: !cardsBasic };
+    return { total: all.length, made, skipped, dups, gone: goneN, removed: del.length, withMokjang: !cardsBasic };
   }
 
   /* ---------- 쓰기 ---------- */
