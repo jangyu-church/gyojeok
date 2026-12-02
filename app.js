@@ -2431,8 +2431,11 @@
       try { await loadAttend(); } catch (e) { box.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
       const ix = attendIndex();
       const miss = [...ix.miss.entries()].sort((a, b) => b[1] - a[1]);
+      const who = [...ix.by.entries()].map(([id, l]) => [mem(id), l]).filter(x => x[0]).sort((x, y) => y[1].length - x[1].length);
       box.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${esc(attendSummary())}</div>
+        ${who.length ? `<div class="att-who"><div class="muted" style="margin:10px 2px 6px">출석 기록이 있는 분 — 누르면 그분 화면이 열립니다</div>${who.map(([m, l]) => `<button type="button" class="btn soft sm" data-attwho="${esc(m.id)}">${esc(m.name)} <b>${l.length}회</b></button>`).join('')}</div>` : ''}
         ${miss.length ? `<details class="card-report"><summary>교적과 맞추지 못한 이름 ${miss.length}개 (방문자·이름 다르게 적음·같은 이름 여럿)</summary><div>${miss.map(([n, c]) => `${esc(n)} <span class="muted">${c}회</span>`).join('<br>')}</div></details>` : ''}`;
+      $$('[data-attwho]', box).forEach(b => b.addEventListener('click', () => openMember(b.dataset.attwho)));
       toast('출석 기록을 불러왔습니다');
     });
     $('[data-clean]', v).addEventListener('click', openCleanup);

@@ -636,3 +636,5 @@ body { background: var(--bg); color: var(--ink); }
 .att-day { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 10px; border-radius: 999px; background: var(--accent-2); color: var(--accent); font-size: .95rem; white-space: nowrap; }
 .att-day .muted { font-size: .82rem; }
 .att-day.old { background: var(--card-2); color: var(--ink-3); }
+.att-who { display: flex; flex-wrap: wrap; gap: 8px; }
+.att-who > .muted { flex-basis: 100%; }
