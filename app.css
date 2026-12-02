@@ -616,3 +616,7 @@ body { background: var(--bg); color: var(--ink); }
 .hero { flex-wrap: wrap; }
 .hero > div:last-child { min-width: 0; flex: 1 1 140px; }
 .hero [data-graduate] { max-width: 100%; }
+
+.card-report { margin-top: 10px; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--card); }
+.card-report summary { font-weight: 800; cursor: pointer; }
+.card-report > div { margin-top: 8px; font-size: .92rem; line-height: 1.7; max-height: 260px; overflow-y: auto; }

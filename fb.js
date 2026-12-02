@@ -129,13 +129,122 @@
     return {
       me,
       settings: st.exists() ? st.data() : {},
-      members: rows(mem).filter(m => !m.id.startsWith('_')).map(m => ({ ...m, memberId: m.memberId || m.id })),
+      members: rows(mem).filter(m => !m.id.startsWith('_')).map(m => { remember(m); return { ...m, memberId: m.memberId || m.id }; }),
       households: rows(hh),
       // 심방: 내 것 (관리자는 전체), 메모: 내 것만
       visits: rows(vis).filter(v => me.role === 'admin' || isMine(v)).map(v => ({ ...v, ownerName: names[(v.owner || '').toLowerCase()] || '' })),
       notes: rows(nts).filter(isMine),
       users: me.role === 'admin' ? users : []
     };
+  }
+
+  /* ---------- 교인 앱용 사본 (memberCards) ----------
+   * 문서 ID = SHA-256(hex)( NFC 정규화·공백 제거한 이름 + "|" + 본인 휴대폰 뒤 4자리 )
+   * 필드는 name, photo(가로 150px·20KB 안팎), updatedAt 셋뿐. 전화·주소·세대·메모는 넣지 않음.
+   * members 문서는 고치지 않음. 규칙이 아직 없어 거절되면 교인 저장은 그대로 두고 경고만 돌려줌.
+   */
+  const known = new Map();                 // memberId → { name, phone, photoSig } (사본 바뀜 판단용)
+  const cardRef = id => F.doc(db, 'memberCards', id);
+  const cardName = n => String(n || '').normalize('NFC').replace(/\s+/g, '');
+  const tail4 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; };
+  const sig = p => p ? p.length + ':' + p.slice(-24) : '';
+  const shaCache = new Map();
+  async function sha256hex(t) {
+    if (shaCache.has(t)) return shaCache.get(t);
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    shaCache.set(t, hex);
+    return hex;
+  }
+  async function cardId(m) {
+    const n = cardName(m.name), t = tail4(m.phone);   // 본인 휴대폰(phone)만, 집전화·세대 번호는 쓰지 않음
+    return n && t ? sha256hex(n + '|' + t) : '';
+  }
+  // 교적 사진(약 300px)을 가로 150px 안팎·20KB 안팎으로 다시 줄이기
+  function smallPhoto(src) {
+    if (!src || !/^data:image\//.test(src)) return Promise.resolve('');
+    return new Promise(res => {
+      const img = new Image();
+      img.onload = () => {
+        const sc = Math.min(1, 150 / img.naturalWidth);
+        const w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+        let q = 0.82, out = c.toDataURL('image/jpeg', q);
+        while (out.length * 0.75 > 20500 && q > 0.3) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
+        res(out);
+      };
+      img.onerror = () => res('');
+      img.src = src;
+    });
+  }
+  const cardData = async m => ({ name: String(m.name || '').trim(), photo: await smallPhoto(m.photo), updatedAt: new Date().toISOString() });
+  const remember = m => known.set(m.id, { name: m.name || '', phone: m.phone || '', photoSig: sig(m.photo) });
+
+  // 교인 저장·삭제 뒤 사본 맞추기 (실패해도 교인 저장은 되돌리지 않음)
+  async function syncCards(upserts, removedIds) {
+    const writes = [], warn = [];
+    const othersWith = async (id, exceptId) => {
+      for (const [mid, v] of known) { if (mid !== exceptId && (await cardId(v)) === id) return true; }
+      return false;
+    };
+    for (const id of removedIds) {
+      const old = known.get(id);
+      known.delete(id);
+      const oid = old ? await cardId(old) : '';
+      if (oid && !(await othersWith(oid, id))) writes.push({ ref: cardRef(oid), del: true });
+    }
+    for (const m of upserts) {
+      const old = known.get(m.id);
+      const [oid, nid] = [old ? await cardId(old) : '', await cardId(m)];
+      const same = old && oid === nid && old.name === (m.name || '') && old.photoSig === sig(m.photo);
+      remember(m);
+      if (same) continue;                                     // 이름·번호·사진이 그대로면 사본도 그대로
+      if (oid && oid !== nid && !(await othersWith(oid, m.id))) writes.push({ ref: cardRef(oid), del: true });
+      if (!nid) continue;                                     // 휴대폰 4자리 없음 → 사본 없음
+      if (await othersWith(nid, m.id)) { warn.push(`${m.name}: 이름·번호 뒤 4자리가 같은 분이 있어 교인 앱용 사본을 만들지 않았습니다.`); continue; }
+      writes.push({ ref: cardRef(nid), data: await cardData(m), plain: true });
+    }
+    if (!writes.length) return warn;
+    try {
+      for (let i = 0; i < writes.length; i += 300) {
+        const b = F.writeBatch(db);
+        writes.slice(i, i + 300).forEach(w => w.del ? b.delete(w.ref) : b.set(w.ref, w.data));
+        await b.commit();
+      }
+    } catch (e) {
+      warn.push('교인 앱용 사본은 저장하지 못했습니다' + ((e.code || '').includes('permission') ? ' (memberCards 보안 규칙이 아직 없습니다)' : ': ' + e.message));
+    }
+    return warn;
+  }
+
+  // 등록된 교인 전체의 사본을 한 번에 만들기
+  async function buildAllCards(onProgress) {
+    if (!me) me = await whoami();
+    if (me.role !== 'admin') throw new Error('관리자만 할 수 있습니다.');
+    const snap = await F.getDocs(F.collection(db, 'members')).catch(e => { throw friendly(e); });
+    const all = rows(snap).filter(m => !m.id.startsWith('_'));
+    all.forEach(remember);
+    const skipped = [], byId = new Map();
+    for (const m of all) {
+      const d = String(m.phone || '').replace(/\D/g, '');
+      if (d.length < 4) { skipped.push({ name: m.name || '(이름 없음)', reason: d ? '휴대폰 번호가 4자리 미만' : '휴대폰 번호 없음', status: m.status || '' }); continue; }
+      const id = await cardId(m);
+      if (!id) { skipped.push({ name: m.name || '(이름 없음)', reason: '이름 없음', status: m.status || '' }); continue; }
+      (byId.get(id) || byId.set(id, []).get(id)).push(m);
+    }
+    const dups = [], todo = [];
+    byId.forEach((list, id) => { if (list.length > 1) dups.push(list.map(m => ({ name: m.name, status: m.status || '' }))); else todo.push([id, list[0]]); });
+    let made = 0;
+    for (let i = 0; i < todo.length; i += 100) {
+      const part = todo.slice(i, i + 100);
+      const b = F.writeBatch(db);
+      for (const [id, m] of part) b.set(cardRef(id), await cardData(m));
+      await b.commit().catch(e => { throw (e.code || '').includes('permission') ? new Error('memberCards 보안 규칙이 아직 없어서 사본을 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); });
+      made += part.length;
+      onProgress && onProgress(made, todo.length);
+    }
+    return { total: all.length, made, skipped, dups };
   }
 
   /* ---------- 쓰기 ---------- */
@@ -171,6 +280,8 @@
       }
     });
     await commit(writes);
+    const memUp = out.members, memDel = ops.filter(o => o.op === 'remove' && o.table === 'members').flatMap(o => o.ids || []);
+    if (memUp.length || memDel.length) out.cardWarn = (await syncCards(memUp, memDel)).join('\n');
     return out;
   }
 
@@ -299,5 +410,5 @@
     }
   }
 
-  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email };
+  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email };
 })();

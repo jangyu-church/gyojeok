@@ -207,6 +207,7 @@
   }
   async function batch(ops) {
     const out = await API.call('batch', { ops });
+    if (out && out.cardWarn) setTimeout(() => toast(out.cardWarn.split('\n')[0]), 2800);
     ops.filter(o => o.op === 'remove').forEach(o => { S[o.table] = S[o.table].filter(r => !o.ids.includes(r.id)); });
     merge(out);
     refreshAll();
@@ -680,7 +681,7 @@
     const qd = digits(q);
     const qs = q.replace(/\s/g, '');
     if (isChoQuery(qs)) return chosung(m.name).includes(qs);
-    if (m.name.includes(qs)) return true;
+    if (m.name.replace(/\s/g, '').includes(qs)) return true;
     if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
     const h = hh(m.householdId);
     if (!h) return false;
@@ -2194,6 +2195,12 @@
         <button class="btn soft block" data-clean>${icon('sliders')} 교적 정리 열기</button>
       </div>
       ${FIRE ? `<div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('users')} 교인 앱용 사본</div>
+        <div>교인 앱에서 <b>이름 + 본인 휴대폰 뒤 4자리</b>로 자기 이름과 작은 사진만 불러오도록, 교인마다 작은 사본(이름·사진만)을 만듭니다. 교인을 저장·수정할 때는 자동으로 함께 바뀝니다.</div>
+        <button class="btn soft block" data-cards>${icon('refresh')} 사본 일괄 생성</button>
+        <div data-cardmsg></div>
+      </div>
+      <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('refresh')} 구글 시트에서 옮겨오기</div>
         <div>예전 교적부(구글 시트)의 교인·세대·심방·메모·설정을 파이어베이스로 옮깁니다. 교인 번호(memberId)와 목장·구역 칸은 그대로 유지되고, 이미 넣은 사진은 지워지지 않습니다. 여러 번 해도 겹치지 않습니다.</div>
         <div class="field"><label>예전 교적부 서버 주소</label><input class="input" data-legurl value="${esc(CFG.LEGACY_API_URL || '')}"></div>
@@ -2269,6 +2276,22 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    $('[data-cards]', v)?.addEventListener('click', async () => {
+      if (!confirm('등록된 교인 전체의 교인 앱용 사본(이름·작은 사진)을 만듭니다. 계속할까요?')) return;
+      const box = $('[data-cardmsg]', v);
+      const show = h => { box.innerHTML = h; };
+      busy(true);
+      try {
+        const r = await window.GyojeokFB.buildAllCards((d, n) => show(`<div class="notice" style="background:var(--primary-2);color:var(--primary)">사본 만드는 중… ${d}/${n}</div>`));
+        const nm = x => `${esc(x.name)}${x.status && x.status !== '재적' ? ` <span class="muted">(${esc(x.status)})</span>` : ''}`;
+        show(`<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ 교인 ${r.total}명 중 사본 <b>${r.made}개</b>를 만들었습니다.</div>
+          ${r.skipped.length ? `<details class="card-report"><summary>건너뛴 사람 ${r.skipped.length}명 (휴대폰 번호 없음·4자리 미만)</summary><div>${r.skipped.map(x => `${nm(x)} — ${esc(x.reason)}`).join('<br>')}</div></details>` : ''}
+          ${r.dups.length ? `<details class="card-report" open><summary>이름·뒤 4자리가 겹친 사람 ${r.dups.reduce((n, g) => n + g.length, 0)}명 (${r.dups.length}쌍) — 사본을 만들지 않음</summary><div>${r.dups.map(g => g.map(nm).join(' · ')).join('<br>')}</div></details>` : ''}`);
+        toast(`사본 ${r.made}개를 만들었습니다`);
+      } catch (e) {
+        show(`<div class="notice">${esc(e.message)}</div>`);
+      } finally { busy(false); }
+    });
     $('[data-migrate]', v)?.addEventListener('click', async () => {
       const url = $('[data-legurl]', v).value.trim(), password = $('[data-legpw]', v).value;
       const msg = $('[data-migmsg]', v);
