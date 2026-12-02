@@ -206,7 +206,43 @@
       });
     });
   }
+  /* ---------- 기존 ID: 새 교인에게 자동으로 다음 번호 ----------
+   * 디모데·재정 프로그램 번호를 이어 씁니다. 교인 외 헌금자 번호(9001~9999)와는 겹치지 않게 건너뜁니다.
+   */
+  const DONOR_FROM = 9001, DONOR_TO = 9999;
+  function nextLegacyIds(n, extraUsed = []) {
+    const used = new Set(S.members.map(m => String(m.legacyId || '')).filter(Boolean).concat(extraUsed.map(String)));
+    let cur = Math.max(0, ...[...used].map(Number).filter(x => x && (x < DONOR_FROM || x > DONOR_TO)));
+    const out = [];
+    while (out.length < n) {
+      cur++;
+      if (cur >= DONOR_FROM && cur <= DONOR_TO) cur = DONOR_TO + 1;
+      if (!used.has(String(cur))) out.push(String(cur));
+    }
+    return out;
+  }
+  function stampLegacyIds(ops) {
+    const rows = ops.filter(o => o.op === 'upsert' && o.table === 'members').flatMap(o => o.rows || []);
+    // 같은 ID를 두 분이 쓰지 않게
+    const owner = new Map(S.members.filter(m => m.legacyId).map(m => [String(m.legacyId), m]));
+    for (const r of rows) {
+      const id = String(r.legacyId || '').replace(/\D/g, '');
+      r.legacyId = id;
+      if (!id) continue;
+      const prev = mem(r.id);
+      if (prev && String(prev.legacyId || '') === id) continue;        // 원래 번호 그대로면 확인하지 않음
+      const o = owner.get(id);
+      if (o && o.id !== r.id) throw new Error(`기존 ID ${id}번은 이미 ${o.name} 님이 쓰고 있습니다. 다른 번호를 넣거나 비워 두세요 (비우면 자동으로 붙습니다).`);
+      if (+id >= DONOR_FROM && +id <= DONOR_TO) throw new Error(`기존 ID ${DONOR_FROM}~${DONOR_TO}번은 교인 외 헌금자 번호입니다. 다른 번호를 넣거나 비워 두세요.`);
+      owner.set(id, r);
+    }
+    const fresh = rows.filter(r => !r.legacyId && !mem(r.id));          // 새로 등록하는 분만 (이미 있는 분은 [번호 붙이기] 단추로)
+    const ids = nextLegacyIds(fresh.length, rows.map(r => r.legacyId).filter(Boolean));
+    fresh.forEach((r, i) => { r.legacyId = ids[i]; });
+  }
+
   async function batch(ops) {
+    stampLegacyIds(ops);
     const out = await API.call('batch', { ops });
     if (out && out.cardWarn) setTimeout(() => toast(out.cardWarn.split('\n')[0]), 2800);
     if (out && out.dirWarn && !S.dirWarned) { S.dirWarned = true; setTimeout(() => toast(out.dirWarn), out.cardWarn ? 5600 : 2800); }   // 규칙 게시 전에는 한 번만
@@ -1095,7 +1131,7 @@
           <div class="grid2">
             <div class="field"><label>상태</label>${selectHtml('status', list('statuses'), m.status || '재적', '선택', statusLabel)}</div>
             <div class="field"><label>등록일</label><input class="input" name="regDate" type="date" value="${esc(m.regDate)}"></div>
-            <div class="field"><label>기존 ID</label><input class="input" name="legacyId" inputmode="numeric" value="${esc(m.legacyId || '')}" placeholder="디모데·재정 번호"></div>
+            <div class="field"><label>기존 ID</label><input class="input" name="legacyId" inputmode="numeric" value="${esc(m.legacyId || '')}" placeholder="비워 두면 자동으로 붙습니다"></div>
           </div>
           <div class="field"><label>메모</label><textarea name="memo" placeholder="직장, 건강, 특이사항 등">${esc(m.memo)}</textarea></div>
           <div class="tip">주소는 가족이 함께 쓰므로 ‘가족 수정·추가’에서 바꿉니다. (현재: ${esc(fullAddr(h)) || '없음'})</div>
@@ -2390,6 +2426,8 @@
         <div>재정 화면은 교적 원본 대신 <b>이름·세대·세대주 이름·관계·기존 ID</b>만 담은 명단으로 교인을 찾습니다. 교인을 저장할 때 자동으로 함께 바뀝니다. 처음 한 번은 아래 단추로 전체를 만들어 주세요.</div>
         <button class="btn soft block" data-dir>${icon('refresh')} 재정용 명단 일괄 생성</button>
         <div data-dirmsg></div>
+        ${(() => { const n = S.members.filter(m => !m.legacyId).length; return `<div class="tip" style="margin-top:10px">새로 등록하는 교인에게는 <b>기존 ID</b>(디모데·재정 번호)가 자동으로 다음 번호로 붙습니다. 지금 ID가 없는 분: <b>${n}명</b></div>
+        <button class="btn soft block" data-legacyfill ${n ? '' : 'disabled'}>${icon('plus')} ID 없는 분께 번호 붙이기 (${n}명)</button>`; })()}
       </div>
       <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('refresh')} 구글 시트에서 옮겨오기</div>
@@ -2474,6 +2512,21 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    $('[data-legacyfill]', v)?.addEventListener('click', async () => {
+      const todo = S.members.filter(m => !m.legacyId).sort((a, b) => String(a.regDate || '9').localeCompare(String(b.regDate || '9')) || a.name.localeCompare(b.name, 'ko'));
+      if (!todo.length) return;
+      const ids = nextLegacyIds(todo.length);
+      if (!confirm(`ID가 없는 ${todo.length}분께 ${ids[0]}번부터 차례로 번호를 붙입니다. 계속할까요?\n(등록일이 이른 분부터, 같은 날이면 이름순)`)) return;
+      busy(true);
+      try {
+        for (let i = 0; i < todo.length; i += 50) {
+          await batch([{ op: 'upsert', table: 'members', rows: todo.slice(i, i + 50).map((m, j) => ({ ...m, legacyId: ids[i + j] })) }]);
+        }
+        toast(`${todo.length}분께 번호를 붙였습니다 (${ids[0]}~${ids[ids.length - 1]})`);
+        renderView();
+      } catch (e) { toast(e.message); }
+      finally { busy(false); }
+    });
     $('[data-dir]', v)?.addEventListener('click', async () => {
       if (!confirm('등록된 교인 전체의 재정용 교인 명단(이름·세대·세대주 이름·관계·기존 ID)를 만듭니다. 계속할까요?')) return;
       const box = $('[data-dirmsg]', v);
