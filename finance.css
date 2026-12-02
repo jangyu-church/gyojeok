@@ -1,0 +1,83 @@
+/* 재정 화면 — 지금까지 쓰던 재정 프로그램(왼쪽 메뉴 + 표 모양 입력칸)과 같은 모양.
+   교적 화면의 테마와 상관없이 늘 밝은 화면으로 둡니다. */
+body.fin-mode { background: #fff; color: #222; }
+body.fin-mode .nav, body.fin-mode .topbar { display: none; }
+.fin {
+  --fin-line: #d6d6d6; --fin-th: #eeeeee; --fin-blue: #337ab7; --fin-red: #d32f2f; --fin-gray: #6b6b6b; --fin-sky: #12b3e6; --fin-green: #5cb85c;
+  display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px;
+  max-width: 1480px; margin: 0 auto; padding: 16px 16px 40px; font-size: 14px; line-height: 1.45; background: #fff; color: #222;
+}
+.fin * { box-sizing: border-box; }
+.fin-side { align-self: start; position: sticky; top: 12px; }
+.fin-box { border: 1px solid var(--fin-line); background: #fff; padding: 12px; margin-bottom: 10px; }
+.fin-user { text-align: center; display: grid; gap: 8px; }
+.fin-role { color: #888; font-size: 12px; margin-top: 2px; }
+.fin-btns { display: flex; gap: 6px; justify-content: center; }
+.fin-btns .fb { flex: 1; }
+.fin-book { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #555; margin-top: 4px; }
+.fin-book select { font-size: 15px; padding: 4px 6px; border: 1px solid #aaa; background: #fff; }
+.fin-h { font-weight: 700; text-align: center; margin: 12px 0 8px; }
+.fin-h:first-child { margin-top: 2px; }
+.fin-menu { list-style: none; margin: 0; padding: 0; }
+.fin-menu li { margin: 3px 0; }
+.fin-menu a { display: block; color: #333; text-decoration: none; padding: 3px 4px 3px 16px; position: relative; border-radius: 2px; }
+.fin-menu a::before { content: ''; position: absolute; left: 3px; top: 50%; width: 8px; height: 8px; margin-top: -4px; background: #1f6fd1; border-radius: 2px; }
+.fin-menu a:hover { background: #f1f5fb; }
+.fin-menu a.on { background: #e4ecf8; font-weight: 700; color: #123f7a; }
+
+.fin-main { min-width: 0; max-width: none !important; width: auto; margin: 0 !important; padding: 0 !important; }
+.fin-title { font-size: 22px; font-weight: 800; margin: 6px 0 14px; color: #111; }
+.fin-note { border: 1px solid var(--fin-line); padding: 6px 10px; color: #1a3fb3; font-size: 13px; margin-bottom: 10px; background: #fff; }
+.fin-panel { border: 1px solid var(--fin-line); padding: 18px; text-align: center; margin: 10px 0; background: #fff; }
+.fin-panel p { margin: 6px 0; }
+.fin-soon { padding: 32px 18px; }
+.fin-err { color: #b71c1c; background: #fff5f5; }
+.fin-muted { color: #888; }
+.fin-install { text-align: left; }
+
+/* 버튼: 원래 프로그램의 파랑·빨강·회색 사각 버튼 */
+.fb { border: 0; border-radius: 2px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; color: #fff; white-space: nowrap; }
+.fb-blue { background: var(--fin-blue); } .fb-blue:hover { background: #286090; }
+.fb-red { background: var(--fin-red); } .fb-red:hover { background: #b71c1c; }
+.fb-gray { background: #f0f0f0; color: #333; border: 1px solid #ccc; } .fb-gray:hover { background: #e4e4e4; }
+.fb-sky { background: var(--fin-sky); }
+.fb-green { background: var(--fin-green); }
+.fb-big { padding: 12px 34px; font-size: 16px; font-weight: 700; }
+.fb-sm { padding: 3px 8px; font-size: 12px; }
+
+/* 입력 표: 왼쪽 회색 머리칸 + 오른쪽 입력 */
+.fin-form { width: 100%; border-collapse: collapse; margin-bottom: 10px; background: #fff; }
+.fin-form th, .fin-form td { border: 1px solid var(--fin-line); padding: 6px 10px; text-align: left; vertical-align: middle; }
+.fin-form th { background: var(--fin-th); font-weight: 500; color: #333; width: 110px; text-align: center; white-space: nowrap; }
+.fin-right { text-align: right !important; }
+.fi { border: 1px solid #aaa; padding: 4px 6px; font: inherit; font-size: 14px; background: #fff; color: #222; border-radius: 0; }
+.fi:focus { outline: 2px solid #9cc3f5; outline-offset: 0; }
+.fin-chk { display: inline-flex; align-items: center; gap: 3px; margin-left: 10px; white-space: nowrap; }
+.fin-actions { margin: 10px 0; }
+.fin-count { margin: 12px 0 6px; font-size: 13px; }
+
+/* 목록 표 */
+.fin-list { width: 100%; border-collapse: collapse; background: #fff; }
+.fin-list th { background: var(--fin-th); font-weight: 500; border: 1px solid var(--fin-line); padding: 8px 6px; }
+.fin-list td { border: 1px solid var(--fin-line); padding: 7px 8px; text-align: center; }
+.fin-list tr.gone td { color: #999; }
+.fin-list .fin-empty { padding: 22px; color: #666; font-weight: 600; }
+.fin-ok { color: #1b7a3a; font-weight: 700; }
+.fin-bad { color: #c62828; font-weight: 700; }
+.fin-foot { text-align: center; color: #666; font-size: 12px; margin-top: 30px; }
+
+/* 휴대폰: 메뉴를 위로, 표는 가로로 밀어 보기 */
+@media (max-width: 820px) {
+  .fin { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 10px 30px; }
+  .fin-side { position: static; }
+  .fin-menu { display: flex; flex-wrap: wrap; gap: 4px; }
+  .fin-menu li { margin: 0; }
+  .fin-menu a { border: 1px solid #ddd; padding: 4px 8px 4px 18px; font-size: 13px; }
+  .fin-main { overflow-x: auto; }
+  .fin-form th { width: auto; }
+  .fin-form, .fin-list { min-width: 640px; }
+}
+@media print {
+  .fin-side, .fin-actions, .fin-note { display: none !important; }
+  .fin { display: block; padding: 0; }
+}

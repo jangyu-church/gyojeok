@@ -1,4 +1,4 @@
-/* 교적부 — Firebase(Firestore + 구글 로그인) 저장소
+/* 교적·재정 관리 — Firebase(Firestore + 구글 로그인) 저장소
  *
  * config.js 에 FIREBASE 설정이 있으면 구글 시트(Apps Script) 대신 이 파일이 자료를 저장합니다.
  * 앱(app.js)은 예전과 같은 요청 이름(bootstrap, batch, saveSettings …)으로 이 파일을 부릅니다.
@@ -12,6 +12,11 @@
  *   members/_gyojeok/config/owner             담임(관리자) 계정
  *   members/_gyojeok/staff/{이메일}            함께 쓰는 사람과 권한
  * users 보관함은 읽지도 쓰지도 않습니다.
+ *
+ * 재정 쪽 (members 밖, 따로 규칙)
+ *   financeRoles/{이메일}        재정 권한 (재정부장 manager / 회계 clerk) — 담임목사만 관리
+ *   financeDirectory/{memberId}  재정용 교인 이름부: 이름·세대·세대주 이름·관계·기존 ID·active (교적 저장 때 자동 갱신)
+ *   finance/**                   재정 기록 (finance.js)
  */
 (() => {
   'use strict';
@@ -52,7 +57,7 @@
 
   function friendly(e) {
     const c = (e && e.code) || '';
-    if (c.includes('permission-denied')) return new Error('이 구글 계정은 교적부를 쓸 수 있도록 허락되어 있지 않습니다. (파이어베이스 보안 규칙의 이메일 목록에 추가해야 합니다)');
+    if (c.includes('permission-denied')) return new Error('이 구글 계정은 교적·재정 관리를 쓸 수 있도록 허락되어 있지 않습니다. (교역자는 보안 규칙의 이메일 목록에, 재정부는 담임목사가 ‘재정 권한 관리’에 등록해야 합니다)');
     if (c.includes('unavailable')) return new Error('인터넷 연결을 확인해 주세요.');
     if (c.includes('unauthorized-domain')) return new Error('이 주소는 파이어베이스 로그인 허용 도메인에 없습니다. (Authentication → 설정 → 승인된 도메인)');
     if (c.includes('popup-closed') || c.includes('cancelled-popup')) return new Error('로그인 창이 닫혔습니다. 다시 눌러 주세요.');
@@ -112,9 +117,28 @@
   /* ---------- 읽기 ---------- */
   const rows = snap => snap.docs.map(d => ({ ...d.data(), id: d.id }));
 
+  // 재정 권한: financeRoles/{내 이메일} (규칙상 자기 문서만 읽을 수 있음)
+  async function finRole() {
+    try {
+      const d = await F.getDoc(F.doc(db, 'financeRoles', mail()));
+      if (!d.exists()) return null;
+      const r = d.data();
+      return r.active === false || r.active === '0' ? null : { role: r.role === 'manager' ? 'manager' : 'clerk', name: r.name || '' };
+    } catch (e) { return null; }
+  }
+
   async function bootstrap() {
-    me = await whoami();
+    try { me = await whoami(); }
+    catch (e) {
+      // 교적(members)이 규칙에 막힌 계정 → 재정 권한이 있으면 재정만
+      const r = await finRole();
+      if (!r) throw e;
+      me = { id: mail(), email: mail(), name: r.name || (auth.currentUser.displayName || mail()), role: 'finance', finRole: r.role, financeOnly: true };
+      return { me };
+    }
     if (me.needsSetup) return { me };
+    if (me.role === 'admin') me.finRole = 'owner';            // 담임목사(교적 관리자) = 재정 관리자
+    else { const r = await finRole(); if (r) me.finRole = r.role; }
     const [mem, hh, vis, nts, st, staff] = await Promise.all([
       F.getDocs(F.collection(db, 'members')),
       F.getDocs(sub('households')),
@@ -189,7 +213,8 @@
     return d;
   };
   const basicOf = d => { const { mokjang, ...rest } = d; return rest; };
-  const remember = m => known.set(m.id, { name: m.name || '', phone: m.phone || '', status: m.status || '', group: m.group || '', photoSig: sig(m.photo) });
+  const remember = m => known.set(m.id, { name: m.name || '', phone: m.phone || '', status: m.status || '', group: m.group || '', photoSig: sig(m.photo),
+    householdId: m.householdId || '', relation: m.relation || '', legacyId: String(m.legacyId || ''), birth: m.birth || '' });
   const denied = e => (e && e.code || '').includes('permission');
   // 사본 묶음 쓰기: mokjang 칸이 규칙에 막히면 세 칸으로 한 번 더
   async function writeCards(list) {            // list: [{ ref, data } | { ref, del:true }]
@@ -280,6 +305,82 @@
     return { total: all.length, made, skipped, dups, gone: goneN, removed: del.length, withMokjang: !cardsBasic };
   }
 
+  /* ---------- 재정용 교인 이름부 (financeDirectory) ----------
+   * 문서 ID = memberId. 칸: name, householdId, headName(세대주 이름 — 동명이인 구별), relation, legacyId, active, updatedAt
+   * 생년월일·전화·주소·직분·메모·사진은 넣지 않음. 교인을 지워도 이름부는 active:false 로 남김(예전 재정 기록의 이름 유지).
+   */
+  const dirRef = id => F.doc(db, 'financeDirectory', String(id));
+  const REL_ORDER = ['세대주', '배우자', '자녀', '부모', '형제자매', '손자녀', '기타'];
+  const relRank = r => { const i = REL_ORDER.indexOf(r); return i < 0 ? 99 : i; };
+  function headNameOf(hid, pool) {
+    if (!hid) return '';
+    const fam = [...pool.values()].filter(v => v.householdId === hid);
+    fam.sort((a, b) => relRank(a.relation) - relRank(b.relation) || String(a.birth || '').localeCompare(String(b.birth || '')));
+    return fam[0] ? String(fam[0].name || '').trim() : '';
+  }
+  const dirData = (v, pool, gone) => ({
+    name: String(v.name || '').trim(),
+    householdId: v.householdId || '',
+    headName: headNameOf(v.householdId, pool),
+    relation: v.relation || '',
+    legacyId: String(v.legacyId || ''),
+    active: !gone && !GONE.includes(v.status),
+    updatedAt: new Date().toISOString()
+  });
+  const dirSig = d => [d.name, d.householdId, d.headName, d.relation, d.legacyId, d.active].join('|');
+  const denied2 = e => (e && e.code || '').includes('permission');
+
+  // 교인 저장·삭제 뒤: 바뀐 분 + 같은 세대 식구(세대주 이름이 바뀔 수 있으므로)의 이름부를 맞춤
+  async function syncDirectory(before, removedIds) {
+    const hids = new Set();
+    const ids = new Set();
+    before.forEach((old, id) => { ids.add(id); if (old) hids.add(old.householdId); const now = known.get(id); if (now) hids.add(now.householdId); });
+    removedIds.forEach(id => ids.add(id));
+    known.forEach((v, id) => { if (hids.has(v.householdId)) ids.add(id); });
+    // 바뀌기 전 상태(before 로 되돌린 known)
+    const prev = new Map(known);
+    before.forEach((old, id) => { if (old) prev.set(id, old); else prev.delete(id); });
+    const writes = [];
+    ids.forEach(id => {
+      const now = known.get(id), was = prev.get(id);
+      if (!now && !was) return;
+      const nd = now ? dirData(now, known, false) : dirData(was, prev, true);     // 지운 분: active:false 로 남김
+      const od = was ? dirData(was, prev, false) : null;
+      if (od && dirSig(od) === dirSig(nd)) return;
+      writes.push({ ref: dirRef(id), data: nd });
+    });
+    if (!writes.length) return '';
+    try {
+      for (let i = 0; i < writes.length; i += 400) {
+        const b = F.writeBatch(db);
+        writes.slice(i, i + 400).forEach(w => b.set(w.ref, w.data));
+        await b.commit();
+      }
+      return '';
+    } catch (e) {
+      return '재정용 이름부는 저장하지 못했습니다' + (denied2(e) ? ' (financeDirectory 보안 규칙이 아직 없습니다)' : ': ' + e.message);
+    }
+  }
+
+  async function buildDirectory(onProgress) {
+    if (!me) me = await whoami();
+    if (me.role !== 'admin') throw new Error('관리자만 할 수 있습니다.');
+    const snap = await F.getDocs(F.collection(db, 'members')).catch(e => { throw friendly(e); });
+    const all = rows(snap).filter(m => !m.id.startsWith('_'));
+    all.forEach(remember);
+    const pool = new Map(all.map(m => [m.id, known.get(m.id)]));
+    let done = 0;
+    for (let i = 0; i < all.length; i += 400) {
+      const part = all.slice(i, i + 400);
+      const b = F.writeBatch(db);
+      part.forEach(m => b.set(dirRef(m.id), dirData(known.get(m.id), pool, false)));
+      await b.commit().catch(e => { throw denied2(e) ? new Error('financeDirectory 보안 규칙이 아직 없어서 이름부를 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); });
+      done += part.length;
+      onProgress && onProgress(done, all.length);
+    }
+    return { total: all.length, active: all.filter(m => !GONE.includes(m.status)).length, withLegacy: all.filter(m => String(m.legacyId || '')).length };
+  }
+
   /* ---------- 쓰기 ---------- */
   async function commit(writes) {
     for (let i = 0; i < writes.length; i += 400) {
@@ -314,7 +415,13 @@
     });
     await commit(writes);
     const memUp = out.members, memDel = ops.filter(o => o.op === 'remove' && o.table === 'members').flatMap(o => o.ids || []);
-    if (memUp.length || memDel.length) out.cardWarn = (await syncCards(memUp, memDel)).join('\n');
+    if (memUp.length || memDel.length) {
+      const before = new Map();
+      memUp.forEach(m => before.set(m.id, known.get(m.id) ? { ...known.get(m.id) } : null));
+      memDel.forEach(id => before.set(id, known.get(id) ? { ...known.get(id) } : null));
+      out.cardWarn = (await syncCards(memUp, memDel)).join('\n');     // 여기서 known 이 새 값으로 바뀜
+      out.dirWarn = await syncDirectory(before, memDel);
+    }
     return out;
   }
 
@@ -485,5 +592,7 @@
     }
   }
 
-  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email };
+  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
+    hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email,
+    fs: async () => { await load(); return { F, db, email: mail() }; } };   // 재정 화면(finance.js)이 쓰는 통로
 })();

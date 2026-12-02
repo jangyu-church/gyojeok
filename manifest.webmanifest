@@ -1,7 +1,7 @@
 {
-  "name": "교적부",
-  "short_name": "교적부",
-  "description": "교회 교적·심방 관리",
+  "name": "교적·재정 관리",
+  "short_name": "교적·재정",
+  "description": "교회 교적·심방·재정 관리",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",

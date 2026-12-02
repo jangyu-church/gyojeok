@@ -1,0 +1,44 @@
+    // ===== 재정 (교적·재정 관리) =====================================================
+    // 기존 members · memberCards · users 묶음은 그대로 두고, 맨 아래 "Default deny" 바로 위에 이 묶음만 덧붙입니다.
+    // 재정부는 members 이메일 목록에 없으므로 교적 원본(교인·세대·심방·메모·전화·주소)은 규칙이 막습니다.
+    // 아래 두 이메일 목록을 교회에 맞게 고쳐 주세요.
+    //   FIN_OWNER : 재정 권한을 관리하는 담임목사 (financeRoles 를 만들고 고침)
+    //   PASTORAL  : members 규칙의 이메일 목록과 똑같이 (교역자)
+    function finSignedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function finMe() { return request.auth.token.email.lower(); }
+    function isFinanceOwner() { return finSignedIn() && finMe() in ['담임목사-이메일@gmail.com']; }
+    function isPastoral() { return finSignedIn() && finMe() in ['담임목사-이메일@gmail.com']; }
+    function finRoleRef() { return /databases/$(database)/documents/financeRoles/$(finMe()); }
+    function isFinance() {
+      return isFinanceOwner() || (finSignedIn() && exists(finRoleRef()) && get(finRoleRef()).data.active == true);
+    }
+    function isFinanceManager() {
+      return isFinanceOwner() || (isFinance() && get(finRoleRef()).data.role == 'manager');
+    }
+
+    // 재정 권한: 자기 문서만 읽을 수 있고(로그인 때 확인), 목록과 쓰기는 담임목사만
+    match /financeRoles/{email} {
+      allow get: if finSignedIn() && (email == finMe() || isFinanceOwner());
+      allow list, create, update, delete: if isFinanceOwner();
+    }
+
+    // 재정용 교인 이름부: 재정부·교역자가 읽고, 교적 저장 때(교역자)만 씀. 칸은 아래 7개뿐
+    match /financeDirectory/{memberId} {
+      allow read: if isFinance() || isPastoral();
+      allow create, update: if isPastoral()
+        && request.resource.data.keys().hasOnly(['name', 'householdId', 'headName', 'relation', 'legacyId', 'active', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 재정 기록 (3단계부터 사용)
+    match /finance/{bookId} {
+      allow read: if isFinance();
+      allow write: if isFinanceManager();                       // 회계 만들기, _settings(결재란·결산월 등)
+      match /years/{fy}    { allow read: if isFinance(); allow write: if isFinanceManager(); }      // 항목표·예산
+      match /entries/{id}  { allow read: if isFinance();
+                             allow create, update: if isFinance() && request.resource.data.updatedBy == finMe();
+                             allow delete: if false; }                                              // 지우기 = deleted 표시
+      match /sums/{fy}     { allow read, write: if isFinance(); }                                    // 달별·항목별 합계
+      match /receipts/{no} { allow read, create: if isFinance(); allow update: if isFinanceManager(); allow delete: if false; }
+      match /log/{id}      { allow read: if isFinanceManager(); allow create: if isFinance(); allow update, delete: if false; }
+    }

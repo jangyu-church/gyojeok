@@ -1,4 +1,4 @@
-/* 교적부 — 교회 교적 관리 웹앱
+/* 교적·재정 관리 — 교회 교적·재정 관리 웹앱 (예전 이름: 교적부)
  * 화면: 교인 · 심방 · 동선 · 설정
  * 데이터: 구글 시트 (Apps Script 웹 앱 경유). API_URL 이 비어 있으면 데모 모드.
  */
@@ -209,6 +209,7 @@
   async function batch(ops) {
     const out = await API.call('batch', { ops });
     if (out && out.cardWarn) setTimeout(() => toast(out.cardWarn.split('\n')[0]), 2800);
+    if (out && out.dirWarn && !S.dirWarned) { S.dirWarned = true; setTimeout(() => toast(out.dirWarn), out.cardWarn ? 5600 : 2800); }   // 규칙 게시 전에는 한 번만
     ops.filter(o => o.op === 'remove').forEach(o => { S[o.table] = S[o.table].filter(r => !o.ids.includes(r.id)); });
     merge(out);
     attendMemo = null;                      // 교인이 바뀌면 출석 맞춤도 다시
@@ -397,11 +398,12 @@
 
   /* ====================== 앱 껍데기 ====================== */
   function renderShell() {
-    document.title = `${S.settings.churchName} 교적부`;
+    document.title = `${S.settings.churchName} 교적·재정`;
     $('#root').innerHTML = `
       <div class="app">
         <header class="topbar"><div class="topbar-in">
-          <h1>${esc(S.settings.churchName)}<small>교적부</small></h1>
+          <h1>${esc(S.settings.churchName)}<small>교적·재정</small></h1>
+          ${S.me && S.me.finRole ? `<button class="fin-chip" data-fin>${icon('cross')} 재정</button>` : ''}
           ${DEMO ? '<span class="demo-badge">데모</span>' : `<span class="me-chip">${esc(S.me.name)}</span>`}
         </div></header>
         <main id="view"></main>
@@ -411,6 +413,7 @@
         </div></nav>
       </div>`;
     $$('.nav button').forEach(b => b.addEventListener('click', () => go(b.dataset.view)));
+    $('[data-fin]')?.addEventListener('click', () => openFinance());
     renderView();
   }
   function go(view) {
@@ -695,6 +698,7 @@
     const qs = q.replace(/\s/g, '');
     if (isChoQuery(qs)) return chosung(m.name).includes(qs);
     if (m.name.replace(/\s/g, '').includes(qs)) return true;
+    if (qd && qd === qs && String(m.legacyId || '') === qd) return true;     // 기존 ID(디모데·재정 번호)
     if (qd.length >= 3 && digits(m.phone).includes(qd)) return true;
     const h = hh(m.householdId);
     if (!h) return false;
@@ -887,6 +891,7 @@
         <div class="row"><div class="k">생년월일</div><div class="v">${m.birth ? `${esc(m.birth)}${a !== '' ? ` <span class="muted">(만 ${a}세)</span>` : ''}` : '<span class="muted">-</span>'}</div></div>
         <div class="row"><div class="k">소그룹</div><div class="v">${esc([m.district, m.group].filter(Boolean).join(' · ')) || '<span class="muted">-</span>'}</div></div>
         <div class="row"><div class="k">등록일</div><div class="v">${esc(m.regDate) || '<span class="muted">-</span>'}</div></div>
+        ${m.legacyId ? `<div class="row"><div class="k">기존 ID</div><div class="v">${esc(m.legacyId)} <span class="muted">(디모데·재정)</span></div></div>` : ''}
         ${m.memo ? `<div class="row"><div class="k">메모</div><div class="v" style="white-space:pre-wrap">${esc(m.memo)}</div></div>` : ''}
       </div>
 
@@ -1090,6 +1095,7 @@
           <div class="grid2">
             <div class="field"><label>상태</label>${selectHtml('status', list('statuses'), m.status || '재적', '선택', statusLabel)}</div>
             <div class="field"><label>등록일</label><input class="input" name="regDate" type="date" value="${esc(m.regDate)}"></div>
+            <div class="field"><label>기존 ID</label><input class="input" name="legacyId" inputmode="numeric" value="${esc(m.legacyId || '')}" placeholder="디모데·재정 번호"></div>
           </div>
           <div class="field"><label>메모</label><textarea name="memo" placeholder="직장, 건강, 특이사항 등">${esc(m.memo)}</textarea></div>
           <div class="tip">주소는 가족이 함께 쓰므로 ‘가족 수정·추가’에서 바꿉니다. (현재: ${esc(fullAddr(h)) || '없음'})</div>
@@ -1544,6 +1550,7 @@
     ['group', '목장', false, ['목장', '셀', '소그룹', '목장명', '셀명', '순', '다락방', '속회', '가정교회']],
     ['regDate', '등록일', false, ['등록일', '등록일자', '교회등록일', '등록날짜', '등록년월일']],
     ['status', '교적상태', false, ['상태', '교적상태', '재적상태', '재적구분', '교인구분', '교인상태']],
+    ['legacyId', '기존 ID', false, ['기존id', 'legacyid', '교인id', '재정id', '디모데id']],
     ['memo', '메모', false, ['메모', '비고', '특이사항', '참고', '기타']],
     ['photo', '사진', false, ['사진', '사진주소', 'photo']]
   ];
@@ -1617,7 +1624,8 @@
         gender: normGender(get(row, 'gender')), birth, phone,
         office: get(row, 'office'), baptism: get(row, 'baptism'),
         district: get(row, 'district'), group: get(row, 'group'),
-        regDate: normDate(get(row, 'regDate')), status: get(row, 'status') || '재적', memo: get(row, 'memo')
+        regDate: normDate(get(row, 'regDate')), status: get(row, 'status') || '재적', memo: get(row, 'memo'),
+        legacyId: digits(get(row, 'legacyId'))
       });
     });
     const households = [...groups.values()];
@@ -1650,13 +1658,14 @@
     const starts = [];
     grid.forEach((row, i) => { if (row.some(c => normH(c) === '이름직분')) starts.push(i); });
     if (!starts.length) return null;
-    const out = [['디모데번호', '성명', '직분', '성별', '생년월일', '휴대폰', '집전화', '세대주', '관계', '등록일', '세례', '구역', '목장', '주소', '상세주소', '상태', '메모', '사진']];
+    const out = [['디모데번호', '기존ID', '성명', '직분', '성별', '생년월일', '휴대폰', '집전화', '세대주', '관계', '등록일', '세례', '구역', '목장', '주소', '상세주소', '상태', '메모', '사진']];
     starts.forEach((st, k) => {
       const end = k + 1 < starts.length ? starts[k + 1] : grid.length;
       const f = {};
-      let num = '', photo = '';
+      let num = '', photo = '', pid = '';
       for (let i = st; i < end; i++) {
         const row = grid[i] || [];
+        if (!pid) { const pc = row.find(c => String(c).startsWith('[[PID:')); if (pc) pid = String(pc).slice(6, -2); }
         if (!num) { const c0 = [row[0], row[1]].map(x => String(x || '').trim()).find(x => /^\d+$/.test(x)); if (c0) num = c0; }
         if (!photo) { const pc = row.find(c => String(c).startsWith('[[IMG:')); if (pc) photo = String(pc).slice(6, -2); }
         row.forEach((c, j) => {
@@ -1721,7 +1730,7 @@
         f['특이사항'] || f['사항'] ? '특이사항: ' + (f['특이사항'] || f['사항']) : '',
         num ? '디모데 번호: ' + num : ''
       ].filter(Boolean).join(' / ');
-      out.push([num, name, office, gender, birth, phone, home, head, relation, regDate, baptism, district, group, address, addressDetail, status, memo, photo]);
+      out.push([num, pid, name, office, gender, birth, phone, home, head, relation, regDate, baptism, district, group, address, addressDetail, status, memo, photo]);
     });
     return out.length > 1 ? out : null;
   }
@@ -1816,9 +1825,13 @@
         else if (outer && !t.contains(outer)) num = Array.from(outer.cells).map(td => td.textContent.trim()).find(x => /^\d+$/.test(x)) || '';
         const photo = cardPhoto(scope);
         if (!S.photoDiag) S.photoDiag = photoDiag(scope);
+        // 디모데 교인 고유 번호 (= 재정 프로그램의 ID): 사진 칸의 RigthPerosonModify('188') 또는 DisplayImage.ashx?id=188
+        const html = scope.innerHTML || '';
+        const pid = (html.match(/RigthPerosonModify\(\s*(?:&#39;|&apos;|['"])?(\d+)/) || html.match(/DisplayImage\.ashx\?id=(\d+)/) || [])[1] || '';
         tableToGrid(t).forEach((row, i) => {
           const r = num ? [i === 0 ? num : ''].concat(row) : row.slice();
           if (i === 1 && photo) r.push('[[IMG:' + photo + ']]');
+          if (i === 1 && pid) r.push('[[PID:' + pid + ']]');
           grid.push(r);
         });
       });
@@ -2097,9 +2110,11 @@
               </div>
             </div>
             ${photoCard()}
+            ${legacyCard()}
             <div class="form-actions"><button class="btn primary" data-go ${plan.count ? '' : 'disabled'}>${icon('check')} ${plan.count}명 가져오기</button></div>
             <div data-prog></div>`;
           bindPhotoCard();
+          bindLegacyCard();
           $('[data-repick]', step2).addEventListener('click', e => { e.preventDefault(); pickHeader(); });
           $$('[data-map]', step2).forEach(sel => sel.addEventListener('change', () => { map[sel.dataset.map] = Number(sel.value); render(); }));
           $('[data-go]', step2).addEventListener('click', () => runImport(step2));
@@ -2186,6 +2201,76 @@
             await flush().catch(e => { lastErr = e.message; });
             prog.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${done}분께 사진을 붙였습니다.${fail ? ` ${fail}장은 받지 못했습니다: ${esc(lastErr)}` : ''}</div>`;
             toast(`${done}분께 사진을 붙였습니다`);
+          });
+        };
+        /* ---- 기존 ID(디모데·재정 프로그램 번호)를 교적부에 이미 있는 분께 넣기 ---- */
+        const legacyTargets = () => {
+          const li = map.legacyId;
+          if (li === undefined || li < 0) return { list: [], found: 0, same: 0, miss: [] };
+          const H = rows[hdr].map(h => normH(h));
+          const numIdx = H.indexOf('디모데번호');
+          const get = (row, k) => (map[k] !== undefined && map[k] >= 0 ? String(row[map[k]] ?? '').trim() : '');
+          const byNum = {}, byName = {};
+          S.members.forEach(m => {
+            const n = (String(m.memo || '').match(/디모데 번호:\s*(\d+)/) || [])[1];
+            if (n) byNum[n] = m;
+            const k = m.name.replace(/\s/g, ''); (byName[k] = byName[k] || []).push(m);
+          });
+          const tail = p => digits(p).slice(-8);
+          const list = [], miss = [], used = new Set(); let found = 0, same = 0;
+          rows.slice(hdr + 1).forEach(row => {
+            const lid = digits(row[li]);
+            if (!lid) return;
+            found++;
+            const nm = get(row, 'name').replace(/\s/g, '');
+            let m = numIdx >= 0 ? byNum[String(row[numIdx] || '').trim()] : null;
+            if (m && m.name.replace(/\s/g, '') !== nm) m = null;          // 번호가 같아도 이름이 다르면 버림
+            if (!m) {
+              let c = byName[nm] || [];
+              if (c.length > 1) c = c.filter(x => tail(x.phone) && tail(x.phone) === tail(get(row, 'phone')));
+              if (c.length === 1) m = c[0];
+            }
+            if (!m || used.has(m.id)) { miss.push(get(row, 'name')); return; }
+            used.add(m.id);
+            if (String(m.legacyId || '') === lid) { same++; return; }
+            list.push({ m, lid });
+          });
+          return { list, found, same, miss };
+        };
+        const legacyCard = () => {
+          const t = legacyTargets();
+          if (!t.found) return '';
+          return `<div class="card fieldset" style="margin-top:16px" data-legacycard>
+            <div class="legend">${icon('users')} 기존 ID ${t.found}개 (디모데·재정 프로그램 번호)</div>
+            <div>교적부에 이미 있는 분과 짝을 지었습니다. 새로 넣거나 바꿀 분 <b>${t.list.length}명</b>${t.same ? ` · 이미 같은 분 ${t.same}명` : ''}${t.miss.length ? ` · 짝을 못 찾은 분 ${t.miss.length}명` : ''}</div>
+            ${t.miss.length ? `<details class="card-report"><summary>짝을 못 찾은 분 ${t.miss.length}명 — 교인 화면에서 ‘기존 ID’를 직접 넣어 주세요</summary><div>${t.miss.map(esc).join(', ')}</div></details>` : ''}
+            <div class="tip">교인은 새로 등록하지 않고 기존 ID만 넣습니다. 재정 화면에서 이 번호로도 교인을 찾을 수 있습니다.</div>
+            <button class="btn soft block" data-legacygo ${t.list.length ? '' : 'disabled'}>${icon('check')} 기존 ID 넣기 (${t.list.length}명)</button>
+            <div data-legacyprog></div>
+          </div>`;
+        };
+        const bindLegacyCard = () => {
+          const card = $('[data-legacycard]', step2);
+          if (!card) return;
+          $('[data-legacygo]', card).addEventListener('click', async () => {
+            const todo = legacyTargets().list;
+            if (!todo.length || !confirm(`${todo.length}분께 기존 ID를 넣습니다. 계속할까요?`)) return;
+            const btn = $('[data-legacygo]', card); btn.disabled = true;
+            const prog = $('[data-legacyprog]', card);
+            let done = 0;
+            try {
+              for (let i = 0; i < todo.length; i += 50) {
+                const part = todo.slice(i, i + 50).map(x => ({ ...mem(x.m.id), legacyId: x.lid }));
+                await batch([{ op: 'upsert', table: 'members', rows: part }]);
+                done += part.length;
+                prog.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">넣는 중… ${done}/${todo.length}</div>`;
+              }
+              prog.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${done}분께 기존 ID를 넣었습니다.</div>`;
+              toast(`${done}분께 기존 ID를 넣었습니다`);
+            } catch (e) {
+              prog.innerHTML = `<div class="notice">${esc(e.message)} (${done}명까지 저장됨)</div>`;
+              btn.disabled = false;
+            }
           });
         };
         const runImport = async box => {
@@ -2301,6 +2386,12 @@
         <div data-cardmsg></div>
       </div>
       <div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('cross')} 재정용 교인 이름부</div>
+        <div>재정 화면은 교적 원본 대신 <b>이름·세대·세대주 이름·관계·기존 ID</b>만 담은 이름부로 교인을 찾습니다. 교인을 저장할 때 자동으로 함께 바뀝니다. 처음 한 번은 아래 단추로 전체를 만들어 주세요.</div>
+        <button class="btn soft block" data-dir>${icon('refresh')} 이름부 일괄 생성</button>
+        <div data-dirmsg></div>
+      </div>
+      <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('refresh')} 구글 시트에서 옮겨오기</div>
         <div>예전 교적부(구글 시트)의 교인·세대·심방·메모·설정을 파이어베이스로 옮깁니다. 교인 번호(memberId)와 목장·구역 칸은 그대로 유지되고, 이미 넣은 사진은 지워지지 않습니다. 여러 번 해도 겹치지 않습니다.</div>
         <div class="field"><label>예전 교적부 서버 주소</label><input class="input" data-legurl value="${esc(CFG.LEGACY_API_URL || '')}"></div>
@@ -2383,6 +2474,17 @@
       renderShell();
     });
     $('[data-import]', v).addEventListener('click', openImport);
+    $('[data-dir]', v)?.addEventListener('click', async () => {
+      if (!confirm('등록된 교인 전체의 재정용 이름부(이름·세대·세대주 이름·관계·기존 ID)를 만듭니다. 계속할까요?')) return;
+      const box = $('[data-dirmsg]', v);
+      busy(true);
+      try {
+        const r = await window.GyojeokFB.buildDirectory((d, n) => { box.innerHTML = `<div class="notice" style="background:var(--primary-2);color:var(--primary)">만드는 중… ${d}/${n}</div>`; });
+        box.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ 이름부 ${r.total}명을 만들었습니다. (새 입력 목록에 보일 분 ${r.active}명 · 기존 ID 있는 분 ${r.withLegacy}명)</div>`;
+        toast('이름부를 만들었습니다');
+      } catch (e) { box.innerHTML = `<div class="notice">${esc(e.message)}</div>`; }
+      finally { busy(false); }
+    });
     $('[data-cards]', v)?.addEventListener('click', async () => {
       if (!confirm('등록된 교인 전체의 교인 앱용 사본(이름·작은 사진)을 만듭니다. 계속할까요?')) return;
       const box = $('[data-cardmsg]', v);
@@ -2454,7 +2556,7 @@
   const IS_SAMSUNG = /SamsungBrowser/i.test(UA);
   const STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   let installPrompt = null;
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (S.view === 'settings') renderView(); });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; if (S.finOpen) window.GyojeokFinance?.refresh?.(); else if (S.view === 'settings') renderView(); });
   window.addEventListener('appinstalled', () => { installPrompt = null; toast('홈 화면에 설치했습니다'); });
 
   function openExternal() {
@@ -2472,7 +2574,7 @@
     document.body.prepend(bar);
   }
   function installCard() {
-    if (STANDALONE) return `<div class="card fieldset" style="margin-bottom:16px"><div class="legend">${icon('check')} 앱으로 설치되어 있습니다</div><div class="tip">홈 화면의 ‘교적부’ 아이콘으로 여시면 됩니다.</div></div>`;
+    if (STANDALONE) return `<div class="card fieldset" style="margin-bottom:16px"><div class="legend">${icon('check')} 앱으로 설치되어 있습니다</div><div class="tip">홈 화면의 ‘교적·재정’ 아이콘으로 여시면 됩니다.</div></div>`;
     const how = IN_APPVIEW
       ? `지금은 ${IN_KAKAO ? '카카오톡' : '다른 앱'} 안에서 열려 있어 설치할 수 없습니다. 아래 버튼으로 ${IS_IOS ? 'Safari' : '크롬'}에서 연 뒤 다시 와 주세요.`
       : IS_IOS ? 'Safari 아래쪽 <b>공유 버튼(□↑)</b> → <b>홈 화면에 추가</b> → <b>추가</b>'
@@ -2483,16 +2585,16 @@
       <div>${how}</div>
       ${IN_APPVIEW ? `<button class="btn primary block" data-external>${IS_IOS ? 'Safari로' : '크롬으로'} 열기</button>`
         : installPrompt ? `<button class="btn primary block" data-install>${icon('plus')} 앱으로 설치하기</button>` : ''}
-      <div class="tip">설치하면 주소창 없이 앱처럼 열리고, 아이콘 이름은 ‘교적부’입니다.</div>
+      <div class="tip">설치하면 주소창 없이 앱처럼 열리고, 아이콘 이름은 ‘교적·재정’입니다.</div>
     </div>`;
   }
-  function bindInstallCard(v) {
+  function bindInstallCard(v, after) {
     $('[data-external]', v)?.addEventListener('click', openExternal);
     $('[data-install]', v)?.addEventListener('click', async () => {
       if (!installPrompt) return;
       installPrompt.prompt();
       try { await installPrompt.userChoice; } catch (e) { /* 무시 */ }
-      installPrompt = null; renderView();
+      installPrompt = null; (after || renderView)();
     });
   }
 
@@ -2725,14 +2827,45 @@
     </div>`;
   }
 
+  /* ====================== 재정 (finance.js 를 필요할 때만 불러옴) ====================== */
+  function loadAsset(tag, attrs) {
+    return new Promise((res, rej) => {
+      const el = document.createElement(tag);
+      Object.assign(el, attrs);
+      el.onload = res; el.onerror = () => rej(new Error('재정 화면 파일을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'));
+      document.head.appendChild(el);
+    });
+  }
+  async function openFinance(me) {
+    busy(true);
+    try {
+      if (!window.GyojeokFinance) {
+        const v = (document.querySelector('script[src^="app.js"]')?.getAttribute('src').split('?v=')[1]) || '1';
+        await Promise.all([loadAsset('link', { rel: 'stylesheet', href: 'finance.css?v=' + v }), loadAsset('script', { src: 'finance.js?v=' + v })]);
+      }
+      while (stack.length) popSheet();
+      S.finOpen = true;
+      window.GyojeokFinance.start({
+        me: me || S.me,
+        churchName: (S.settings && S.settings.churchName) || CFG.CHURCH_NAME || '',
+        fb: window.GyojeokFB,
+        ui: { esc, toast, busy, icon, installCard, bindInstallCard },
+        onBack: me && me.financeOnly ? null : () => { S.finOpen = false; renderShell(); },
+        onLogout: () => { S.finOpen = false; logout(); }
+      });
+    } catch (e) { toast(e.message); }
+    finally { busy(false); }
+  }
+
   /* ====================== 로그인 · 시작 ====================== */
   function showLogin(msg = '') {
     if (FIRE) {
       $('#root').innerHTML = `
         <div class="login"><div class="card" id="loginForm">
           <div class="logo">${icon('users')}</div>
-          <h1>${esc(CFG.CHURCH_NAME || '교적부')}</h1>
-          <p>교회에서 허락한 구글 계정으로 들어갑니다</p>
+          <h1>${esc(CFG.CHURCH_NAME || '교적·재정 관리')}</h1>
+          <p class="login-sub">교적·재정 관리</p>
+          <p>교회에서 허락한 구글 계정으로 들어갑니다<br><span class="tip">교역자는 교적과 재정, 재정부는 재정만 열립니다</span></p>
           <div class="err">${esc(msg)}</div>
           <button class="btn primary block google-btn" data-google><span class="g">G</span> Google 계정으로 로그인</button>
         </div></div>`;
@@ -2788,6 +2921,7 @@
     try {
       const d = await API.call('bootstrap');
       if (d.me && d.me.needsSetup) { showSetup(d.me); return; }
+      if (d.me && d.me.financeOnly) { S.me = d.me; await openFinance(d.me); return; }   // 재정부: 재정만
       S.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
       Object.keys(S.settings).forEach(k => { if (S.settings[k] === '' && DEFAULT_SETTINGS[k] && /s$/.test(k)) S.settings[k] = DEFAULT_SETTINGS[k]; });
       S.households = d.households || [];
@@ -2809,7 +2943,7 @@
       <div class="login"><form class="card" id="setupForm">
         <div class="logo">${icon('check')}</div>
         <h1>처음 사용 설정</h1>
-        <p>${esc(me.email)} 계정을 교적부 <b>관리자</b>로 등록합니다.</p>
+        <p>${esc(me.email)} 계정을 교적·재정 관리의 <b>관리자</b>로 등록합니다.</p>
         <input class="input" name="nm" placeholder="표시할 이름 (예: 담임목사)" value="담임목사" required>
         <div class="err"></div>
         <button class="btn primary block" type="submit">관리자로 등록하고 시작</button>
