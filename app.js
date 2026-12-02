@@ -1813,6 +1813,8 @@
       ['nocontact', '연락처 없음', m => !digits(m.phone) && !digits(hh(m.householdId)?.homePhone)],
       ['noaddr', '주소 없음', m => !(hh(m.householdId)?.address)],
       ['nobirth', '생일 없음·이상', m => !/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || age(m.birth) < 2],
+      // 휴대폰이 있는 분(어른)인데 생일이 비었거나 0~1세로 계산됨 → 생년월일을 고쳐야 할 분
+      ['birthfix', '생일 확인', m => digits(m.phone).length >= 10 && (!/^\d{4}-\d{2}-\d{2}$/.test(m.birth || '') || age(m.birth) < 2)],
       ['newcomer', '새가족', m => m.status === '새가족'],
       ['absent', '장기결석', m => m.status === '장기결석'],
       ['dup', '같은 이름', m => (byName[m.name] || []).length > 1],
