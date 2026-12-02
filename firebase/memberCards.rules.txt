@@ -1,5 +1,5 @@
     // ===== 교인 앱용 사본(memberCards): 누구나 문서 하나 읽기(get)만, 목록(list) 불가, 쓰기는 허용 이메일만 =====
-    // 문서 ID = SHA-256(이름(공백 제거·NFC) + "|" + 본인 휴대폰 뒤 4자리), 필드는 name·photo·updatedAt 셋뿐
+    // 문서 ID = SHA-256(이름(공백 제거·NFC) + "|" + 본인 휴대폰 뒤 4자리), 필드는 name·photo·updatedAt (+ 목장 이름 mokjang, 없어도 됨)
     // 아래 이메일 목록은 members 규칙의 목록과 똑같이 맞춰 주세요.
     match /memberCards/{cardId} {
       function isCardWriter() {
@@ -10,12 +10,13 @@
           ];
       }
       function isValidCard(data) {
-        return data.keys().hasOnly(['name', 'photo', 'updatedAt'])
+        return data.keys().hasOnly(['name', 'photo', 'updatedAt', 'mokjang'])
           && data.keys().hasAll(['name', 'photo', 'updatedAt'])
           && data.name is string && data.name.size() > 0 && data.name.size() <= 50
           && data.photo is string && data.photo.size() <= 40000
           && (data.photo == '' || data.photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))
-          && data.updatedAt is string && data.updatedAt.size() <= 40;
+          && data.updatedAt is string && data.updatedAt.size() <= 40
+          && (!('mokjang' in data) || (data.mokjang is string && data.mokjang.size() <= 40));
       }
       allow get: if true;
       allow list: if false;

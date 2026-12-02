@@ -630,3 +630,9 @@ body { background: var(--bg); color: var(--ink); }
 .mh-stats button.absent { background: var(--warn-2); color: var(--warn); }
 .mh-stats button:active { transform: scale(.97); }
 @media (max-width: 360px) { .mh-stats { gap: 6px; } .mh-stats b { font-size: 1.4rem; } .mh-stats span { font-size: .72rem; } }
+
+/* 교인 앱 출석 */
+.att-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
+.att-day { display: inline-flex; align-items: baseline; gap: 4px; padding: 6px 10px; border-radius: 999px; background: var(--accent-2); color: var(--accent); font-size: .95rem; white-space: nowrap; }
+.att-day .muted { font-size: .82rem; }
+.att-day.old { background: var(--card-2); color: var(--ink-3); }

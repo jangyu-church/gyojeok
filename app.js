@@ -123,7 +123,8 @@
     relations: '세대주,배우자,자녀,부모,형제자매,손자녀,기타',
     statuses: '재적,새가족,장기결석,이탈,전출,별세',
     visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방',
-    mokjangSheet: ''
+    mokjangSheet: '',
+    attendSheet: ''
   };
   const INACTIVE = ['이탈', '전출', '별세'];
 
@@ -159,7 +160,7 @@
       if (DEMO) return Demo.call(action, payload);
       if (FIRE) {
         try {
-          return await window.GyojeokFB.call(action, action === 'mokjangPull' ? { settings: S.settings } : payload);
+          return await window.GyojeokFB.call(action, action === 'mokjangPull' || action === 'attendPull' ? { settings: S.settings } : payload);
         } catch (e) {
           if (e && e.auth) { logout(true); throw new Error('다시 로그인해 주세요.'); }
           throw e;
@@ -210,6 +211,7 @@
     if (out && out.cardWarn) setTimeout(() => toast(out.cardWarn.split('\n')[0]), 2800);
     ops.filter(o => o.op === 'remove').forEach(o => { S[o.table] = S[o.table].filter(r => !o.ids.includes(r.id)); });
     merge(out);
+    attendMemo = null;                      // 교인이 바뀌면 출석 맞춤도 다시
     refreshAll();
     return out;
   }
@@ -251,6 +253,17 @@
             members: ms.map((m, i) => ({ id: 'K' + i, name: m.name, group: i === 2 ? '1목장' : i === 12 ? '2목장' : m.group, phone: m.phone, status: '' }))
               .filter((x, i) => i !== 7)
               .concat([{ id: 'KX', name: '편성만있음', group: '새가족목장', phone: '', status: '' }, { id: 'KY', name: ms[7].name, group: ms[7].group, removed: '2026-11-01', reason: '이사 · 부산으로 이주' }]) };
+        }
+        case 'attendPull': {
+          // 데모용 가상 출석: 앞쪽 몇 분만 주일마다 출석, 한 건은 교적에 없는 이름
+          const ms = db.members, rows = [];
+          for (let w = 0; w < 10; w++) {
+            const d = new Date(); d.setDate(d.getDate() - d.getDay() - w * 7);
+            const date = d.toISOString().slice(0, 10);
+            ms.slice(0, 6).forEach((m, i) => { if ((w + i) % 3) rows.push({ date, name: m.name, mokjang: m.group || '', p4: digits(m.phone).slice(-4), kind: '주일 1부' }); });
+          }
+          rows.push({ date: rows[0] ? rows[0].date : '', name: '방문자', mokjang: '', p4: '', kind: '주일 1부' });
+          return { at: '데모', tab: '출석', found: true, columnsOk: true, rows };
         }
         case 'saveSettings': db.settings = { ...db.settings, ...p.settings }; store.set(this.KEY, db); return db.settings;
         case 'batch': {
@@ -897,7 +910,9 @@
           ${v.note ? `<div class="note">${esc(v.note)}</div>` : ''}
           ${v.prayer ? `<div class="prayer">${esc(v.prayer)}</div>` : ''}
         </div>`).join('') : `<div class="card empty"><b>심방 기록이 없습니다</b>‘심방 잡기’로 약속을 잡아 보세요.</div>`}
-      </div>`;
+      </div>
+      ${attendHtml(m)}`;
+    $('[data-attload]', el)?.addEventListener('click', async () => { try { await loadAttend(); toast(attendSummary()); } catch (e) {} fillMember(el, id); });
     $('[data-fam]', el)?.addEventListener('click', () => openFamilyForm(m.householdId));
     $('[data-graduate]', el)?.addEventListener('click', async () => {
       if (!confirm(`${m.name} 님의 새가족 표시를 마치고 일반 교인으로 바꿀까요?`)) return;
@@ -1814,6 +1829,62 @@
       .filter(g => g.length > 1).sort((a, b) => b.length - a.length);
   }
 
+  /* ====================== 교인 앱 출석 (읽기만) ======================
+   * 출석 기록의 성명 + 연락처 뒷자리로 교적과 맞춤. 뒷자리가 없거나 안 맞으면, 같은 이름이 교적에 한 분뿐일 때만 그분으로.
+   * 기록이 없거나 시트를 못 읽어도 교적부의 다른 기능에는 영향 없음.
+   */
+  const ATTEND_WEEKS = 8;
+  let attendMemo = null;
+  function attendIndex() {
+    const a = S.attend;
+    if (!a) return null;
+    if (attendMemo && attendMemo.a === a && attendMemo.m === S.members && attendMemo.n === S.members.length) return attendMemo.r;
+    const key = n => String(n || '').normalize('NFC').replace(/\s+/g, '');
+    const byName = new Map();
+    S.members.forEach(m => { const k = key(m.name); if (k) (byName.get(k) || byName.set(k, []).get(k)).push(m); });
+    const by = new Map(), miss = new Map();
+    (a.rows || []).forEach(r => {
+      const list = byName.get(key(r.name)) || [];
+      let m = r.p4 ? list.filter(x => digits(x.phone).slice(-4) === r.p4) : [];
+      if (m.length !== 1) { const act = list.filter(x => !INACTIVE.includes(x.status)); m = act.length === 1 ? act : list.length === 1 ? list : []; }
+      if (m.length === 1) (by.get(m[0].id) || by.set(m[0].id, []).get(m[0].id)).push(r);
+      else miss.set(r.name, (miss.get(r.name) || 0) + 1);
+    });
+    by.forEach(l => l.sort((x, y) => y.date.localeCompare(x.date)));
+    const r = { by, miss, total: (a.rows || []).length, people: by.size };
+    attendMemo = { a, m: S.members, n: S.members.length, r };
+    return r;
+  }
+  const attDate = d => { const [y, mo, da] = d.split('-').map(Number); const w = '일월화수목금토'[new Date(y, mo - 1, da).getDay()]; return `${y !== new Date().getFullYear() ? String(y).slice(2) + '.' : ''}${mo}.${da}(${w})`; };
+  const attendSince = () => { const d = new Date(); d.setDate(d.getDate() - ATTEND_WEEKS * 7); return d.toISOString().slice(0, 10); };
+  const attendOf = m => { const ix = attendIndex(); return ix ? ix.by.get(m.id) || [] : null; };
+  async function loadAttend() {
+    S.attend = await run(() => API.call('attendPull'));
+    attendMemo = null;
+    return S.attend;
+  }
+  function attendSummary() {
+    const ix = attendIndex();
+    if (!ix) return '';
+    if (!S.attend.found) return `출석 시트에 ‘${S.attend.tab}’ 탭이 없습니다. 아직 기록이 없을 수 있습니다.`;
+    if (!S.attend.columnsOk) return '출석 시트의 칸 제목(날짜·성명)을 찾지 못했습니다.';
+    return `최근 1년 출석 기록 ${ix.total}건 · 교적과 맞춘 분 ${ix.people}명${ix.miss.size ? ` · 맞추지 못한 이름 ${ix.miss.size}개` : ''}`;
+  }
+  function attendHtml(m) {
+    const l = attendOf(m);
+    if (l === null) {
+      if (!S.settings.attendSheet || !isAdmin()) return '';
+      return `<h2 class="sec">${icon('check')} 교인 앱 출석</h2>
+        <div class="card empty slim"><button class="btn soft sm" data-attload>${icon('refresh')} 출석 기록 불러오기</button></div>`;
+    }
+    const since = attendSince();
+    const recent = l.filter(r => r.date >= since);
+    const days = [...new Set(recent.map(r => r.date))];
+    return `<h2 class="sec">${icon('check')} 교인 앱 출석 <span class="count">최근 ${ATTEND_WEEKS}주 ${days.length}회</span></h2>
+      ${l.length ? `<div class="card att-list">${l.slice(0, 12).map(r => `<span class="att-day ${r.date >= since ? '' : 'old'}"><b>${esc(attDate(r.date))}</b>${r.kind ? ` <span class="muted">${esc(r.kind)}</span>` : ''}</span>`).join('')}</div>`
+        : `<div class="card empty slim"><b>교인 앱 출석 기록이 없습니다</b>교인 앱을 쓰지 않거나 QR을 찍지 않으셨을 수 있습니다.</div>`}`;
+  }
+
   /* ====================== 교적 정리 (허수·이탈 교인 정리) ====================== */
   function cleanRules() {
     const y = new Date().getFullYear();
@@ -1838,6 +1909,10 @@
         S.mokOut = out;
         return [['mokout', '편성에서 빠짐', m => out.has(m.id)], ['nomok', '편성에 없음', m => not.has(m.id)]];
       })() : (S.settings.mokjangSheet && isAdmin() ? [['mokload', '목장 편성 비교', () => false]] : [])),
+      ...(S.attend ? (() => {
+        const since = attendSince();
+        return [['noattend', `앱 출석 없음(${ATTEND_WEEKS}주)`, m => !(attendOf(m) || []).some(r => r.date >= since)]];
+      })() : (S.settings.attendSheet && isAdmin() ? [['attload', '교인 앱 출석 비교', () => false]] : [])),
       ['inactive', '정리된 교인', null]
     ];
   }
@@ -1871,13 +1946,17 @@
           const active = S.members.filter(m => !INACTIVE.includes(m.status));
           const inactive = S.members.filter(m => INACTIVE.includes(m.status));
           $('[data-chips]', el).innerHTML = rules.map(([k, label, fn]) => {
-            const n = k === 'inactive' ? inactive.length : k === 'mokload' ? '↻' : active.filter(fn).length;
-            return `<button class="chip ${rule === k ? 'on' : ''} ${k.startsWith('mok') ? 'mok' : ''}" data-rule="${k}">${label} <b>${n}</b></button>`;
+            const n = k === 'inactive' ? inactive.length : k === 'mokload' || k === 'attload' ? '↻' : active.filter(fn).length;
+            return `<button class="chip ${rule === k ? 'on' : ''} ${k.startsWith('mok') || k.endsWith('attend') || k === 'attload' ? 'mok' : ''}" data-rule="${k}">${label} <b>${n}</b></button>`;
           }).join('');
           $$('[data-rule]', el).forEach(b => b.addEventListener('click', async () => {
             if (b.dataset.rule === 'mokload') {
               S.mokData = await run(() => API.call('mokjangPull'));
               rule = 'mokout'; sel.clear(); draw(); return;
+            }
+            if (b.dataset.rule === 'attload') {
+              try { await loadAttend(); } catch (e) { return; }
+              toast(attendSummary()); rule = 'noattend'; sel.clear(); draw(); return;
             }
             rule = b.dataset.rule; sel.clear(); draw();
           }));
@@ -1889,7 +1968,9 @@
           $('[data-list]', el).innerHTML = list.length ? list.map(m => {
             const h = hh(m.householdId);
             const why = rule === 'mokout' && S.mokOut && S.mokOut.get(m.id);
+            const last = rule === 'noattend' ? (attendOf(m) || [])[0] : null;
             const info = why ? `목장 앱에서 뺌: ${why.reason || '사유 없음'}${why.removed ? ' (' + why.removed + ')' : ''}`
+              : rule === 'noattend' ? `${[m.group, m.office].filter(Boolean).join(' · ')}${m.group || m.office ? ' · ' : ''}${last ? '마지막 앱 출석 ' + fmtDate(last.date) : '앱 출석 기록 없음'}`
               : [m.office, [m.district, m.group].filter(Boolean).join('·'), m.phone || (h && h.homePhone) || '연락처 없음'].filter(Boolean).join(' · ');
             return `<label class="clean-row ${sel.has(m.id) ? 'sel' : ''}">
               <input type="checkbox" data-id="${esc(m.id)}" ${sel.has(m.id) ? 'checked' : ''}>
@@ -2227,6 +2308,13 @@
         <div class="field"><label>목장 편성 시트 주소</label><input class="input" data-mokurl value="${esc(s.mokjangSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
         <button class="btn soft block" data-mok>${icon('refresh')} 목장 편성과 맞추기</button>
       </div>
+      ${FIRE || DEMO ? `<div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('check')} 교인 앱 출석</div>
+        <div>교인 앱의 QR 출석 기록(구글 시트)을 읽어, 교인 화면에 <b>최근 출석</b>을 보여 주고 교적 정리에 <b>‘앱 출석 없음’</b>을 띄웁니다. 시트는 읽기만 하고, 기록이 없어도 교적부는 그대로 쓰입니다.</div>
+        <div class="field"><label>출석 시트 주소</label><input class="input" data-atturl value="${esc(s.attendSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
+        <button class="btn soft block" data-att>${icon('refresh')} 출석 기록 불러오기</button>
+        <div data-attmsg>${S.attend ? `<div class="notice" style="background:var(--primary-2);color:var(--primary)">${esc(attendSummary())}</div>` : ''}</div>
+      </div>` : ''}
       <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 교인 명단 가져오기</div>
         <div>디모데 등에서 내려받은 엑셀 명단을 한 번에 등록합니다. 같은 가족은 자동으로 한 세대로 묶습니다.</div>
@@ -2330,6 +2418,21 @@
         S.settings = { ...DEFAULT_SETTINGS, ...saved };
       }
       openMokjangSync();
+    });
+    $('[data-att]', v)?.addEventListener('click', async () => {
+      const url = $('[data-atturl]', v).value.trim();
+      const box = $('[data-attmsg]', v);
+      if (!url && !DEMO) { toast('출석 시트 주소를 넣어 주세요'); $('[data-atturl]', v).focus(); return; }
+      if (url !== (S.settings.attendSheet || '')) {
+        const saved = await run(() => API.call('saveSettings', { settings: { attendSheet: url } }));
+        S.settings = { ...DEFAULT_SETTINGS, ...saved };
+      }
+      try { await loadAttend(); } catch (e) { box.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+      const ix = attendIndex();
+      const miss = [...ix.miss.entries()].sort((a, b) => b[1] - a[1]);
+      box.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${esc(attendSummary())}</div>
+        ${miss.length ? `<details class="card-report"><summary>교적과 맞추지 못한 이름 ${miss.length}개 (방문자·이름 다르게 적음·같은 이름 여럿)</summary><div>${miss.map(([n, c]) => `${esc(n)} <span class="muted">${c}회</span>`).join('<br>')}</div></details>` : ''}`;
+      toast('출석 기록을 불러왔습니다');
     });
     $('[data-clean]', v).addEventListener('click', openCleanup);
   }

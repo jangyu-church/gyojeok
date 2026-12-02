@@ -140,10 +140,14 @@
 
   /* ---------- 교인 앱용 사본 (memberCards) ----------
    * 문서 ID = SHA-256(hex)( NFC 정규화·공백 제거한 이름 + "|" + 본인 휴대폰 뒤 4자리 )
-   * 필드는 name, photo(가로 150px·20KB 안팎), updatedAt 셋뿐. 전화·주소·세대·메모는 넣지 않음.
+   * 필드는 name, photo(가로 150px·20KB 안팎), mokjang(목장 이름), updatedAt. 전화·주소·세대·메모는 넣지 않음.
+   * 이탈·전출·별세인 분은 사본을 두지 않음(교인 앱 첫 로그인 확인에 쓰이므로).
+   * 규칙이 아직 mokjang 을 허락하지 않으면 name·photo·updatedAt 셋만 씀.
    * members 문서는 고치지 않음. 규칙이 아직 없어 거절되면 교인 저장은 그대로 두고 경고만 돌려줌.
    */
-  const known = new Map();                 // memberId → { name, phone, photoSig } (사본 바뀜 판단용)
+  const known = new Map();                 // memberId → { name, phone, status, group, photoSig } (사본 바뀜 판단용)
+  const GONE = ['이탈', '전출', '별세'];
+  let cardsBasic = false;                  // true: 규칙이 mokjang 칸을 아직 받지 않음 → 세 칸만 씀
   const cardRef = id => F.doc(db, 'memberCards', id);
   const cardName = n => String(n || '').normalize('NFC').replace(/\s+/g, '');
   const tail4 = p => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : ''; };
@@ -157,6 +161,7 @@
     return hex;
   }
   async function cardId(m) {
+    if (GONE.includes(m.status)) return '';            // 떠난 분은 사본 없음
     const n = cardName(m.name), t = tail4(m.phone);   // 본인 휴대폰(phone)만, 집전화·세대 번호는 쓰지 않음
     return n && t ? sha256hex(n + '|' + t) : '';
   }
@@ -178,8 +183,30 @@
       img.src = src;
     });
   }
-  const cardData = async m => ({ name: String(m.name || '').trim(), photo: await smallPhoto(m.photo), updatedAt: new Date().toISOString() });
-  const remember = m => known.set(m.id, { name: m.name || '', phone: m.phone || '', photoSig: sig(m.photo) });
+  const cardData = async m => {
+    const d = { name: String(m.name || '').trim(), photo: await smallPhoto(m.photo), updatedAt: new Date().toISOString() };
+    if (!cardsBasic) d.mokjang = String(m.group || '').trim().slice(0, 40);
+    return d;
+  };
+  const basicOf = d => { const { mokjang, ...rest } = d; return rest; };
+  const remember = m => known.set(m.id, { name: m.name || '', phone: m.phone || '', status: m.status || '', group: m.group || '', photoSig: sig(m.photo) });
+  const denied = e => (e && e.code || '').includes('permission');
+  // 사본 묶음 쓰기: mokjang 칸이 규칙에 막히면 세 칸으로 한 번 더
+  async function writeCards(list) {            // list: [{ ref, data } | { ref, del:true }]
+    const go = async basic => {
+      for (let i = 0; i < list.length; i += 300) {
+        const b = F.writeBatch(db);
+        list.slice(i, i + 300).forEach(w => w.del ? b.delete(w.ref) : b.set(w.ref, basic ? basicOf(w.data) : w.data));
+        await b.commit();
+      }
+    };
+    try { await go(cardsBasic); }
+    catch (e) {
+      if (!denied(e) || cardsBasic || !list.some(w => w.data && 'mokjang' in w.data)) throw e;
+      await go(true);                          // 세 칸으로는 됨 → 규칙이 아직 예전 것
+      cardsBasic = true;
+    }
+  }
 
   // 교인 저장·삭제 뒤 사본 맞추기 (실패해도 교인 저장은 되돌리지 않음)
   async function syncCards(upserts, removedIds) {
@@ -197,23 +224,18 @@
     for (const m of upserts) {
       const old = known.get(m.id);
       const [oid, nid] = [old ? await cardId(old) : '', await cardId(m)];
-      const same = old && oid === nid && old.name === (m.name || '') && old.photoSig === sig(m.photo);
+      const same = old && oid === nid && old.name === (m.name || '') && old.photoSig === sig(m.photo) && old.group === (m.group || '');   // 떠난 분이 되면 ID 가 '' 로 바뀌어 위에서 걸림
       remember(m);
       if (same) continue;                                     // 이름·번호·사진이 그대로면 사본도 그대로
       if (oid && oid !== nid && !(await othersWith(oid, m.id))) writes.push({ ref: cardRef(oid), del: true });
-      if (!nid) continue;                                     // 휴대폰 4자리 없음 → 사본 없음
+      if (!nid) continue;                                     // 휴대폰 4자리 없음·떠난 분 → 사본 없음
       if (await othersWith(nid, m.id)) { warn.push(`${m.name}: 이름·번호 뒤 4자리가 같은 분이 있어 교인 앱용 사본을 만들지 않았습니다.`); continue; }
       writes.push({ ref: cardRef(nid), data: await cardData(m), plain: true });
     }
     if (!writes.length) return warn;
-    try {
-      for (let i = 0; i < writes.length; i += 300) {
-        const b = F.writeBatch(db);
-        writes.slice(i, i + 300).forEach(w => w.del ? b.delete(w.ref) : b.set(w.ref, w.data));
-        await b.commit();
-      }
-    } catch (e) {
-      warn.push('교인 앱용 사본은 저장하지 못했습니다' + ((e.code || '').includes('permission') ? ' (memberCards 보안 규칙이 아직 없습니다)' : ': ' + e.message));
+    try { await writeCards(writes); }
+    catch (e) {
+      warn.push('교인 앱용 사본은 저장하지 못했습니다' + (denied(e) ? ' (memberCards 보안 규칙이 아직 없습니다)' : ': ' + e.message));
     }
     return warn;
   }
@@ -225,8 +247,13 @@
     const snap = await F.getDocs(F.collection(db, 'members')).catch(e => { throw friendly(e); });
     const all = rows(snap).filter(m => !m.id.startsWith('_'));
     all.forEach(remember);
-    const skipped = [], byId = new Map();
+    const skipped = [], byId = new Map(), gone = [];
     for (const m of all) {
+      if (GONE.includes(m.status)) {           // 떠난 분: 예전에 만든 사본이 있으면 지움
+        const n = cardName(m.name), t = tail4(m.phone);
+        if (n && t) gone.push(await sha256hex(n + '|' + t));
+        continue;
+      }
       const d = String(m.phone || '').replace(/\D/g, '');
       if (d.length < 4) { skipped.push({ name: m.name || '(이름 없음)', reason: d ? '휴대폰 번호가 4자리 미만' : '휴대폰 번호 없음', status: m.status || '' }); continue; }
       const id = await cardId(m);
@@ -236,15 +263,19 @@
     const dups = [], todo = [];
     byId.forEach((list, id) => { if (list.length > 1) dups.push(list.map(m => ({ name: m.name, status: m.status || '' }))); else todo.push([id, list[0]]); });
     let made = 0;
+    const fail = e => { throw denied(e) ? new Error('memberCards 보안 규칙이 아직 없어서 사본을 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); };
     for (let i = 0; i < todo.length; i += 100) {
       const part = todo.slice(i, i + 100);
-      const b = F.writeBatch(db);
-      for (const [id, m] of part) b.set(cardRef(id), await cardData(m));
-      await b.commit().catch(e => { throw (e.code || '').includes('permission') ? new Error('memberCards 보안 규칙이 아직 없어서 사본을 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); });
+      const list = [];
+      for (const [id, m] of part) list.push({ ref: cardRef(id), data: await cardData(m) });
+      await writeCards(list).catch(fail);
       made += part.length;
       onProgress && onProgress(made, todo.length);
     }
-    return { total: all.length, made, skipped, dups };
+    const live = new Set(byId.keys());             // 지금 교적에 있는 분과 겹치는 ID 는 지우지 않음
+    const del = [...new Set(gone)].filter(id => !live.has(id));
+    if (del.length) await writeCards(del.map(id => ({ ref: cardRef(id), del: true }))).catch(fail);
+    return { total: all.length, made, skipped, dups, removed: del.length, withMokjang: !cardsBasic };
   }
 
   /* ---------- 쓰기 ---------- */
@@ -350,6 +381,47 @@
     };
   }
 
+  /* ---------- 교인 앱 QR 출석 시트 읽기 (읽기만) ----------
+   * '출석' 탭의 칸 제목으로 찾음: 날짜(없으면 타임스탬프) · 성명 · 소속 목장 · 연락처 뒷자리 · 예배 구분
+   * 최근 1년치만 돌려줌. 탭이 없거나 비어 있어도 오류 없이 빈 목록.
+   */
+  async function attendPull(settings) {
+    const raw = String(settings.attendSheet || '');
+    const m = raw.match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+    const id = m ? m[1] : raw.trim();
+    if (!id) throw new Error('설정에서 교인 앱 출석 시트 주소를 먼저 넣어 주세요.');
+    const token = await sheetsAccess();
+    const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(id)}`;
+    const get = async url => {
+      const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (r.status === 403 && /disabled|not been used/i.test(JSON.stringify(j))) throw new Error('구글 클라우드에서 "Google Sheets API"를 켜야 합니다. (파이어베이스 프로젝트와 같은 프로젝트)');
+        if (r.status === 404) throw new Error('출석 시트를 찾을 수 없습니다. 주소를 확인해 주세요.');
+        if (r.status === 400 && /parse range|Unable to parse/i.test(JSON.stringify(j))) return null;   // '출석' 탭 없음
+        throw new Error('출석 시트를 읽지 못했습니다: ' + ((j.error && j.error.message) || r.status));
+      }
+      return j;
+    };
+    const tab = String(settings.attendTab || '출석').trim() || '출석';
+    const j = await get(`${base}/values/${encodeURIComponent(tab)}?valueRenderOption=FORMATTED_VALUE`);
+    const v = (j && j.values) || [];
+    const head = (v[0] || []).map(x => String(x).replace(/\s+/g, ''));
+    const col = (...names) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; } return -1; };
+    const c = { date: col('날짜', '출석일'), ts: col('타임스탬프'), name: col('성명', '이름'), mok: col('소속목장', '목장'), p4: col('연락처뒷자리', '전화뒷자리', '뒷자리'), kind: col('예배구분', '예배') };
+    const ymd = x => { const t = String(x || '').match(/(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})/); return t ? `${t[1]}-${t[2].padStart(2, '0')}-${t[3].padStart(2, '0')}` : ''; };
+    const since = new Date(Date.now() - 370 * 864e5).toISOString().slice(0, 10);
+    const at = (r, i) => i >= 0 && r[i] != null ? String(r[i]).trim() : '';
+    const rows = c.name < 0 ? [] : v.slice(1).map(r => ({
+      date: ymd(at(r, c.date)) || ymd(at(r, c.ts)),
+      name: at(r, c.name),
+      mokjang: at(r, c.mok),
+      p4: at(r, c.p4).replace(/\D/g, '').slice(-4),
+      kind: at(r, c.kind)
+    })).filter(r => r.name && r.date && r.date >= since);
+    return { at: now(), tab, found: !!j, columnsOk: c.name >= 0 && (c.date >= 0 || c.ts >= 0), rows };
+  }
+
   /* ---------- 구글 시트(예전 교적부)에서 옮겨오기 ---------- */
   async function migrate({ url, password, onProgress }) {
     if (!me) me = await whoami();
@@ -403,6 +475,7 @@
       case 'saveSettings': return saveSettings(p.settings || {});
       case 'saveUser': return saveUser(p.user || {});
       case 'mokjangPull': return mokjangPull(p.settings || {});
+      case 'attendPull': return attendPull(p.settings || {});
       case 'geocode': return null;
       case 'logout': return signOut();
       case 'changePassword': throw new Error('구글 계정으로 로그인하므로 교적부 비밀번호는 없습니다.');
