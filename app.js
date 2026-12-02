@@ -733,12 +733,23 @@
       const cnt = s => act.filter(m => m.status === s).length;
       const recent = act.filter(m => m.regDate).sort((a, b) => b.regDate.localeCompare(a.regDate)).slice(0, 5);
       ul.innerHTML = `<li class="card members-hint">
-          <div class="mh-row"><div><b>${act.length}</b><span>현재 교인</span></div><div><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></div><div><b>${cnt('새가족')}</b><span>새가족</span></div><div><b>${cnt('장기결석')}</b><span>장기결석</span></div></div>
-          <div class="mh-tip">위에서 찾거나 골라 보세요</div>
+          <div class="mh-stats">
+            <button data-stat="all"><b>${act.length}</b><span>현재 교인</span></button>
+            <button data-stat="all"><b>${new Set(act.map(m => m.householdId)).size}</b><span>세대</span></button>
+            <button data-stat="새가족" class="new"><b>${cnt('새가족')}</b><span>새가족</span></button>
+            <button data-stat="장기결석" class="absent"><b>${cnt('장기결석')}</b><span>장기결석</span></button>
+          </div>
           <div class="btn-row"><button class="btn soft" data-showall>${icon('users')} 전체 명단</button>${isAdmin() ? `<button class="btn" data-clean>${icon('sliders')} 교적 정리</button>` : ''}</div>
         </li>
         ${recent.length ? `<li><h2 class="sec" style="margin-top:18px">최근 등록</h2></li>${recent.map(memberCard).join('')}` : ''}`;
       $('[data-showall]', ul).addEventListener('click', () => { S.showAll = true; renderMemberList(); });
+      // 숫자 칸을 누르면 그 명단
+      $$('[data-stat]', ul).forEach(bt => bt.addEventListener('click', () => {
+        if (bt.dataset.stat === 'all') { S.showAll = true; renderMemberList(); return; }
+        S.filter.status = bt.dataset.stat;
+        const sel = $('select[data-f=status]'); if (sel) { sel.value = bt.dataset.stat; sel.classList.add('set'); }
+        renderMemberList();
+      }));
       $('[data-clean]', ul)?.addEventListener('click', openCleanup);
       $$('.mcard', ul).forEach(li => li.addEventListener('click', e => { if (!e.target.closest('.callbtn')) openMember(li.dataset.id); }));
       return;

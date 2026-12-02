@@ -620,3 +620,13 @@ body { background: var(--bg); color: var(--ink); }
 .card-report { margin-top: 10px; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--card); }
 .card-report summary { font-weight: 800; cursor: pointer; }
 .card-report > div { margin-top: 8px; font-size: .92rem; line-height: 1.7; max-height: 260px; overflow-y: auto; }
+
+/* 교인 탭 숫자 칸 */
+.mh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.mh-stats button { border: 0; border-radius: 16px; background: var(--primary-2); color: var(--primary); padding: 14px 4px 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; min-width: 0; }
+.mh-stats b { font-size: 1.7rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.mh-stats span { font-size: .8rem; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.mh-stats button.new { background: var(--accent-2); color: var(--accent); }
+.mh-stats button.absent { background: var(--warn-2); color: var(--warn); }
+.mh-stats button:active { transform: scale(.97); }
+@media (max-width: 360px) { .mh-stats { gap: 6px; } .mh-stats b { font-size: 1.4rem; } .mh-stats span { font-size: .72rem; } }
