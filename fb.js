@@ -15,7 +15,7 @@
  *
  * 재정 쪽 (members 밖, 따로 규칙)
  *   financeRoles/{이메일}        재정 권한 (재정부장 manager / 회계 clerk) — 담임목사만 관리
- *   financeDirectory/{memberId}  재정용 교인 이름부: 이름·세대·세대주 이름·관계·기존 ID·active (교적 저장 때 자동 갱신)
+ *   financeDirectory/{memberId}  재정용 교인 명단: 이름·세대·세대주 이름·관계·기존 ID·active (교적 저장 때 자동 갱신)
  *   finance/**                   재정 기록 (finance.js)
  */
 (() => {
@@ -305,9 +305,9 @@
     return { total: all.length, made, skipped, dups, gone: goneN, removed: del.length, withMokjang: !cardsBasic };
   }
 
-  /* ---------- 재정용 교인 이름부 (financeDirectory) ----------
+  /* ---------- 재정용 교인 명단 (financeDirectory) ----------
    * 문서 ID = memberId. 칸: name, householdId, headName(세대주 이름 — 동명이인 구별), relation, legacyId, active, updatedAt
-   * 생년월일·전화·주소·직분·메모·사진은 넣지 않음. 교인을 지워도 이름부는 active:false 로 남김(예전 재정 기록의 이름 유지).
+   * 생년월일·전화·주소·직분·메모·사진은 넣지 않음. 교인을 지워도 교인 명단는 active:false 로 남김(예전 재정 기록의 이름 유지).
    */
   const dirRef = id => F.doc(db, 'financeDirectory', String(id));
   const REL_ORDER = ['세대주', '배우자', '자녀', '부모', '형제자매', '손자녀', '기타'];
@@ -330,7 +330,7 @@
   const dirSig = d => [d.name, d.householdId, d.headName, d.relation, d.legacyId, d.active].join('|');
   const denied2 = e => (e && e.code || '').includes('permission');
 
-  // 교인 저장·삭제 뒤: 바뀐 분 + 같은 세대 식구(세대주 이름이 바뀔 수 있으므로)의 이름부를 맞춤
+  // 교인 저장·삭제 뒤: 바뀐 분 + 같은 세대 식구(세대주 이름이 바뀔 수 있으므로)의 교인 명단를 맞춤
   async function syncDirectory(before, removedIds) {
     const hids = new Set();
     const ids = new Set();
@@ -358,7 +358,7 @@
       }
       return '';
     } catch (e) {
-      return '재정용 이름부는 저장하지 못했습니다' + (denied2(e) ? ' (financeDirectory 보안 규칙이 아직 없습니다)' : ': ' + e.message);
+      return '재정용 교인 명단는 저장하지 못했습니다' + (denied2(e) ? ' (financeDirectory 보안 규칙이 아직 없습니다)' : ': ' + e.message);
     }
   }
 
@@ -374,7 +374,7 @@
       const part = all.slice(i, i + 400);
       const b = F.writeBatch(db);
       part.forEach(m => b.set(dirRef(m.id), dirData(known.get(m.id), pool, false)));
-      await b.commit().catch(e => { throw denied2(e) ? new Error('financeDirectory 보안 규칙이 아직 없어서 이름부를 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); });
+      await b.commit().catch(e => { throw denied2(e) ? new Error('financeDirectory 보안 규칙이 아직 없어서 교인 명단을 만들 수 없습니다. 규칙을 먼저 게시해 주세요.') : friendly(e); });
       done += part.length;
       onProgress && onProgress(done, all.length);
     }

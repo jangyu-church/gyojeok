@@ -4,7 +4,7 @@
  * 화면은 지금까지 쓰던 재정 프로그램(왼쪽 메뉴 + 오른쪽 작업 화면)과 같은 모양을 따릅니다.
  *
  * 읽고 쓰는 곳 (보안 규칙으로 막힘)
- *   financeDirectory/{memberId}  교인 이름부 (읽기만) — 교적 원본(members)은 읽지 않음
+ *   financeDirectory/{memberId}  교인 교인 명단 (읽기만) — 교적 원본(members)은 읽지 않음
  *   financeRoles/{이메일}         재정 권한 (담임목사만 관리)
  *   finance/**                    재정 기록 (3단계부터)
  */
@@ -20,7 +20,7 @@
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['dir', '교인 이름부 찾기'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
+  const MENU_ADMIN = [['dir', '교인 찾기'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
   const STAGE = { income: 3, incomeSearch: 3, period: 4, closeMonth: 4, incomeItems: 3, expenseItems: 6, budget: 4, family: 5, expense: 6, journal: 6, cashbook: 6, sign: 4 };
 
   let O = null;          // start() 에서 받은 것: me, churchName, fb, ui, onBack, onLogout
@@ -38,7 +38,7 @@
   async function fs() { if (!FS) FS = await O.fb.fs(); return FS; }
   function denied(e) { return (e && e.code || '').includes('permission'); }
 
-  /* ---------- 교인 이름부 ---------- */
+  /* ---------- 교인 교인 명단 ---------- */
   async function loadDir(force) {
     if (st.dir && !force && Date.now() - st.dirAt < 10 * 60 * 1000) return st.dir;
     const { F, db } = await fs();
@@ -47,7 +47,7 @@
       st.dir = snap.docs.map(d => ({ ...d.data(), id: d.id }));
       st.dirAt = Date.now();
     } catch (e) {
-      throw new Error(denied(e) ? '재정용 교인 이름부를 읽을 수 없습니다. (financeDirectory 보안 규칙이 아직 없거나, 이 계정에 재정 권한이 없습니다)' : '이름부를 읽지 못했습니다: ' + e.message);
+      throw new Error(denied(e) ? '재정용 교인 명단를 읽을 수 없습니다. (financeDirectory 보안 규칙이 아직 없거나, 이 계정에 재정 권한이 없습니다)' : '교인 명단을 읽지 못했습니다: ' + e.message);
     }
     return st.dir;
   }
@@ -124,19 +124,19 @@
       <div class="fin-panel fin-soon">
         <b>${esc(st.book)} · ${esc(label.replace(/^\d+\./, ''))}</b>
         <p>이 화면은 ${n ? `<b>${n}단계</b>에서` : '다음 단계에서'} 지금 쓰시는 프로그램과 같은 모양으로 만듭니다.</p>
-        <p class="fin-muted">지금(2단계)은 교인 이름부 찾기 · 재정 권한 · 보안 점검이 됩니다.</p>
+        <p class="fin-muted">지금(2단계)은 교인 찾기 · 재정 권한 관리 · 보안 점검이 됩니다.</p>
       </div>${footer()}`;
   }
 
-  /* ---------- 교인 이름부 찾기 (이름 · 기존 ID) ---------- */
+  /* ---------- 교인 찾기 (이름 · 기존 ID) ---------- */
   async function viewDir(m) {
-    m.innerHTML = `${title('교인 이름부 찾기')}
-      <div class="fin-note">※ 재정 화면은 교적 원본 대신 <b>이름 · 세대 · 세대주 이름 · 관계 · 기존 ID</b>만 봅니다. 이름이나 기존 ID(예: 256)로 찾습니다.</div>
+    m.innerHTML = `${title('교인 찾기')}
+      <div class="fin-note">※ 재정 화면에서는 교인의 <b>이름 · 세대주 · 관계 · ID</b>만 보입니다 (전화·주소 등은 보이지 않습니다). 이름이나 ID(예: 256)로 찾습니다.</div>
       <table class="fin-form"><tr>
-        <th>헌금인</th>
+        <th>이름·ID</th>
         <td><input class="fi" data-q placeholder="이름 또는 ID" value="${esc(st.q)}" style="width:220px"> <button class="fb fb-red" data-search>검색</button>
           <label class="fin-chk"><input type="checkbox" data-gone ${st.showGone ? 'checked' : ''}> 지난 교인(이탈·전출·별세) 포함</label></td>
-        <td class="fin-right"><button class="fb fb-gray" data-reload>이름부 새로 읽기</button></td>
+        <td class="fin-right"><button class="fb fb-gray" data-reload>명단 새로 읽기</button></td>
       </tr></table>
       <div data-res><div class="fin-panel">불러오는 중…</div></div>${footer()}`;
     const res = $('[data-res]', m);
@@ -144,7 +144,7 @@
     const draw = () => {
       const list = st.q ? findPeople(st.q, { includeGone: st.showGone }) : [];
       const total = st.dir.length, act = st.dir.filter(p => p.active !== false).length;
-      res.innerHTML = `<div class="fin-count">이름부 ${total}명 (새 입력 목록 ${act}명) ${st.q ? `| <b>검색결과 ${list.length}명</b>` : ''}</div>
+      res.innerHTML = `<div class="fin-count">전체 ${total}명 (현재 교인 ${act}명) ${st.q ? `| <b>검색결과 ${list.length}명</b>` : ''}</div>
         <table class="fin-list"><thead><tr><th>No.</th><th>ID</th><th>이 름</th><th>신앙세대주</th><th>관계</th><th>상태</th></tr></thead><tbody>
         ${list.length ? list.map((p, i) => `<tr class="${p.active === false ? 'gone' : ''}"><td>${i + 1}</td><td>${esc(p.legacyId || '')}</td><td>${esc(p.name)}</td><td>${esc(p.headName || '')}</td><td>${esc(p.relation || '')}</td><td>${p.active === false ? '지난 교인' : ''}</td></tr>`).join('')
           : `<tr><td colspan="6" class="fin-empty">${st.q ? '찾는 분이 없습니다.' : '이름이나 ID를 넣고 검색을 눌러 주세요.'}</td></tr>`}
@@ -154,7 +154,7 @@
     $('[data-search]', m).addEventListener('click', run);
     $('[data-q]', m).addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
     $('[data-gone]', m).addEventListener('change', e => { st.showGone = e.target.checked; draw(); });
-    $('[data-reload]', m).addEventListener('click', async () => { O.ui.busy(true); try { await loadDir(true); draw(); toast('이름부를 새로 읽었습니다'); } catch (e) { toast(e.message); } finally { O.ui.busy(false); } });
+    $('[data-reload]', m).addEventListener('click', async () => { O.ui.busy(true); try { await loadDir(true); draw(); toast('명단을 새로 읽었습니다'); } catch (e) { toast(e.message); } finally { O.ui.busy(false); } });
     draw();
     $('[data-q]', m).focus();
   }
@@ -241,7 +241,7 @@
       }
       let dirOk = false;
       try { await F.getDocs(F.collection(db, 'financeDirectory')); dirOk = true; } catch (e) { dirOk = false; }
-      rows.push(`<tr><td>재정용 이름부 (financeDirectory)</td><td class="${dirOk ? 'fin-ok' : 'fin-bad'}">${dirOk ? '읽힘 ✔ (정상)' : '막힘 ✘'}</td></tr>`);
+      rows.push(`<tr><td>재정용 교인 명단 (financeDirectory)</td><td class="${dirOk ? 'fin-ok' : 'fin-bad'}">${dirOk ? '읽힘 ✔ (정상)' : '막힘 ✘'}</td></tr>`);
       out.innerHTML = `<div class="fin-panel ${open && fin ? 'fin-err' : ''}"><b>${open === 0 ? '교적 원본은 모두 막혀 있습니다.' : fin ? `주의: 교적 원본 ${open}곳이 이 계정에 열려 있습니다. 규칙을 확인해 주세요.` : `교역자 계정이라 교적 ${open}곳이 열려 있습니다 (정상).`}</b></div>
         <table class="fin-list"><thead><tr><th>읽어 본 곳</th><th>결과</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
     });
