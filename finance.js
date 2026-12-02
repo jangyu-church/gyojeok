@@ -4,41 +4,152 @@
  * 화면은 지금까지 쓰던 재정 프로그램(왼쪽 메뉴 + 오른쪽 작업 화면)과 같은 모양을 따릅니다.
  *
  * 읽고 쓰는 곳 (보안 규칙으로 막힘)
- *   financeDirectory/{memberId}  교인 교인 명단 (읽기만) — 교적 원본(members)은 읽지 않음
- *   financeRoles/{이메일}         재정 권한 (담임목사만 관리)
- *   finance/**                    재정 기록 (3단계부터)
+ *   financeDirectory/{memberId}        교인 명단 (읽기만) — 교적 원본(members)은 읽지 않음
+ *   financeRoles/{이메일}               재정 권한 (담임목사만 관리)
+ *   finance/_settings                  결산월·결재란 등
+ *   finance/_settings/donors/{번호}     교인 외 헌금자 (9001번부터)
+ *   finance/{회계}                      회계 (일반·건축·장학·선교 …)
+ *   finance/{회계}/years/{회계연도}      그해 수입·지출 항목표 (+ 예산)
+ *   finance/{회계}/entries/{ID}         수입·지출 기록 (지우기 = deleted 표시)
+ *   finance/{회계}/log/{ID}             고친·지운 기록
  */
 (() => {
   'use strict';
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 
-  const BOOKS = ['일반회계', '건축회계', '장학회계', '선교회계'];      // 3단계에서 finance/{회계} 문서로 옮김
+  /* ---------- 기본값 ---------- */
+  // 일반회계 기본 항목: 지금 쓰는 결산서의 코드·항목 그대로 (금액은 없음). [코드, 단계, 이름, 수입in/지출out]
+  const GENERAL_ITEMS = [["100010",0,"일반재정","in"],["100020",1,"주정헌금","in"],["100030",1,"십일조","in"],["100040",1,"감사헌금","in"],["100050",2,"일반감사","in"],["100060",2,"생일감사","in"],["100070",2,"심방감사","in"],["100080",2,"자녀감사","in"],["100090",2,"신년감사","in"],["100100",1,"절기헌금","in"],["100110",2,"부활절","in"],["100120",2,"맥추절","in"],["100130",2,"추수감사절","in"],["100140",2,"성탄절","in"],["100160",1,"이자수입 외","in"],
+    ["200010",0,"목회비","out"],["200020",1,"사례비","out"],["200030",2,"담임목사사례비","out"],["200031",2,"도서비","out"],["200032",2,"활동비","out"],["200033",2,"퇴직적립금","out"],["200034",2,"심방사례비","out"],["200040",2,"부목사 사례비","out"],["200041",2,"도서비","out"],["200042",2,"활동비","out"],["200043",2,"퇴직적립금","out"],["200050",2,"사례비(3)","out"],["200060",1,"연금","out"],["200070",2,"담임목사 연금","out"],["200080",2,"부목사 총회 연금","out"],["200090",2,"사모 연금","out"],["200100",1,"의료보험료","out"],["200110",2,"의료보험료(1)","out"],["200120",2,"의료보험료(2)","out"],["200130",0,"예배비","out"],["200140",1,"성례비","out"],["200150",1,"강단장식","out"],["200160",1,"성가대","out"],["200170",1,"찬양대","out"],["200180",1,"3040","out"],["200190",1,"업드림","out"],["200200",1,"방송사역","out"],["200210",0,"행정비","out"],["200220",1,"사무관리비","out"],["200230",1,"달력제작비","out"],["200240",1,"선물비","out"],["200250",1,"간사사례비","out"],["200260",0,"전도비/선교비","out"],["200270",1,"스포츠전도","out"],["200280",1,"해외선교지원비","out"],["200290",1,"새가족부","out"],["200300",0,"교육비","out"],["200320",1,"유초등부","out"],["200330",1,"청소년부","out"],["200340",1,"청년부","out"],["200350",1,"교육비","out"],["200351",1,"목장사역","out"],["200360",0,"회우비","out"],["200370",1,"경조비","out"],["200380",1,"상회비(노회)","out"],["200390",1,"연합/시찰회비","out"],["200400",1,"당회비","out"],["200410",1,"총회생활보장헌금","out"],["200420",1,"참가/교통비","out"],["200430",1,"상회비(총회)","out"],["200440",0,"관리비","out"],["200450",1,"비품/시설관리비","out"],["200470",2,"시설관리","out"],["200480",2,"주방/청소관리","out"],["200481",1,"식대","out"],["200482",2,"주일식대","out"],["200483",2,"직원식대","out"],["200484",2,"김장","out"],["200490",1,"전기요금","out"],["200500",2,"은혜관(교회)","out"],["200510",2,"심야","out"],["200520",2,"디모데관(구관)","out"],["200530",2,"만나관(1층)","out"],["200540",2,"사무실(2층)","out"],["200550",1,"통신요금","out"],["200580",1,"상하수도요금","out"],["200590",1,"연료비","out"],["200600",1,"사택관리비","out"],["200610",1,"차량유지비","out"],["200620",2,"차량보험료","out"],["200630",2,"자동차세","out"],["200640",2,"정비,유류비","out"],["200650",2,"도로비","out"],["200660",0,"행사비","out"],["200670",1,"추수감사절","out"],["200680",1,"성탄절","out"],["200690",1,"야외예배 및 수련회","out"],["200691",1,"총동원전도","out"],["200700",0,"기타","out"],["200740",1,"휴가비","out"],["200770",1,"접대비","out"],["200780",1,"외부강사 사례비","out"],["200800",1,"목회자자녀교육비","out"],["200810",1,"예비비","out"]];
+  // 다른 회계: 캡처에서 본 항목 이름. 코드는 수입 목록에 보인 것(건축 101010, 선교 103010)을 기준으로 짐작 → 수입항목설정에서 고칠 수 있음
+  const DEFAULT_BOOKS = [
+    { id: 'general', name: '일반회계', order: 1, items: GENERAL_ITEMS },
+    { id: 'building', name: '건축회계', order: 2, items: [['101000', 0, '건축재정', 'in'], ['101010', 1, '건축헌금', 'in'], ['101020', 1, '특별건축헌금', 'in'], ['101030', 1, '기타', 'in']] },
+    { id: 'scholar', name: '장학회계', order: 3, items: [['102000', 0, '장학재정', 'in'], ['102010', 1, '장학헌금', 'in']] },
+    { id: 'mission', name: '선교회계', order: 4, items: [['103000', 0, '선교헌금', 'in'], ['103010', 1, '일반선교', 'in'], ['103020', 1, '기타부수입', 'in'], ['103100', 0, '목적헌금', 'in'], ['103110', 1, '특별헌금(1)', 'in'], ['103120', 1, '특별헌금(2)', 'in']] }
+  ];
+  const CHANNELS = ['오프라인', '온라인'];
+  const DONOR_START = 9001;
+
   const MENU_MAIN = [
     ['income', '5.수입(헌금)기록'], ['incomeSearch', '6.수입검색'], ['expense', '7.지출기록 및 검색'],
     ['period', '기간단위검색(결산)'], ['journal', '분개장검색'], ['cashbook', '현금출납장'],
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['dir', '교인 찾기'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
-  const STAGE = { income: 3, incomeSearch: 3, period: 4, closeMonth: 4, incomeItems: 3, expenseItems: 6, budget: 4, family: 5, expense: 6, journal: 6, cashbook: 6, sign: 4 };
+  const MENU_ADMIN = [['dir', '교인 찾기'], ['donors', '교인 외 헌금자'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
+  const STAGE = { period: 4, budget: 4, sign: 4, family: 5, expense: 6, journal: 6, cashbook: 6 };
 
   let O = null;          // start() 에서 받은 것: me, churchName, fb, ui, onBack, onLogout
   let FS = null;         // { F, db, email }
-  const st = { view: 'dir', book: BOOKS[0], dir: null, dirAt: 0, showGone: false, q: '' };
-  try { st.view = localStorage.getItem('gj_fin_view') || 'dir'; st.book = localStorage.getItem('gj_fin_book') || BOOKS[0]; } catch (e) { /* 무시 */ }
+  const st = {
+    view: 'income', books: [], book: 'general', settings: { closeMonth: 12 }, years: {},
+    dir: null, dirAt: 0, donors: null, showGone: false, q: '',
+    rec: null, srch: null
+  };
+  const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 무시 */ } } };
+  st.view = ls.get('gj_fin_view', 'income'); st.book = ls.get('gj_fin_book2', 'general');
 
   const esc = s => O.ui.esc(s);
   const toast = m => O.ui.toast(m);
+  const busy = b => O.ui.busy(b);
   const isOwner = () => O.me.finRole === 'owner';
+  const canManage = () => O.me.finRole === 'owner' || O.me.finRole === 'manager';
   const roleName = r => ({ owner: '담임목사', manager: '재정부장', clerk: '회계' })[r] || '재정';
   const digits = s => String(s || '').replace(/\D/g, '');
   const norm = s => String(s || '').normalize('NFC').replace(/\s+/g, '');
+  const won = n => (Number(n) || 0).toLocaleString('ko-KR');
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => ymd(new Date());
+  const compact = s => String(s || '').replace(/-/g, '');                       // 2026-12-02 → 20261202
+  const parseDay = s => { const t = digits(s); if (t.length !== 8) return ''; const d = new Date(+t.slice(0, 4), +t.slice(4, 6) - 1, +t.slice(6, 8)); return isNaN(d) || ymd(d) !== `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}` ? '' : ymd(d); };
+  const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const nowIso = () => new Date().toISOString();
+  const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  // 몇째 주: 그 날짜가 속한 주의 주일이 그달 몇 번째 주일인가 (11/29 주일 → 5, 12/2 수 → 그 주 주일 11/29 → 5)
+  function weekOf(s) {
+    if (!s) return '';
+    const d = toDate(s);
+    d.setDate(d.getDate() - d.getDay());
+    return Math.ceil(d.getDate() / 7);
+  }
+  // 회계연도: 결산월이 12월이면 그해, 11월이면 12월부터 다음 해
+  const fyOf = s => { if (!s) return ''; const [y, m] = s.split('-').map(Number); const cm = Number(st.settings.closeMonth) || 12; return m > cm ? y + 1 : y; };
+  const fyRange = fy => { const cm = Number(st.settings.closeMonth) || 12; const end = new Date(fy, cm, 0); const start = new Date(fy - 1, cm, 1); return [ymd(start), ymd(end)]; };
 
   async function fs() { if (!FS) FS = await O.fb.fs(); return FS; }
-  function denied(e) { return (e && e.code || '').includes('permission'); }
+  const denied = e => (e && e.code || '').includes('permission');
+  const fail = (e, what) => new Error(denied(e) ? `${what} 권한이 없습니다. (보안 규칙을 확인해 주세요)` : `${what} 하지 못했습니다: ${e.message}`);
 
-  /* ---------- 교인 교인 명단 ---------- */
+  /* ====================== 자료 ====================== */
+  async function loadBooks() {
+    const { F, db } = await fs();
+    let snap;
+    try { snap = await F.getDocs(F.collection(db, 'finance')); } catch (e) { throw fail(e, '재정 자료를 읽을'); }
+    const docs = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    const set = docs.find(d => d.id === '_settings');
+    if (set) st.settings = { closeMonth: 12, ...set };
+    st.books = docs.filter(d => !d.id.startsWith('_')).sort((a, b) => (a.order || 99) - (b.order || 99));
+    if (!st.books.length && canManage()) await createDefaults();
+    if (!st.books.find(b => b.id === st.book) && st.books[0]) st.book = st.books[0].id;
+  }
+  // 처음 한 번: 회계 4개 + 올해 항목표 (재정부장·담임목사만)
+  async function createDefaults() {
+    const { F, db } = await fs();
+    const fy = fyOf(today());
+    const b = F.writeBatch(db);
+    b.set(F.doc(db, 'finance', '_settings'), { closeMonth: 12, createdAt: nowIso(), updatedBy: FS.email }, { merge: true });
+    DEFAULT_BOOKS.forEach(bk => {
+      b.set(F.doc(db, 'finance', bk.id), { name: bk.name, order: bk.order, createdAt: nowIso(), updatedBy: FS.email });
+      b.set(F.doc(db, 'finance', bk.id, 'years', String(fy)), { items: bk.items.map(([code, level, name, kind]) => ({ code, level, name, kind })), budget: {}, updatedAt: nowIso(), updatedBy: FS.email });
+    });
+    try { await b.commit(); } catch (e) { throw fail(e, '기본 회계를 만들'); }
+    st.books = DEFAULT_BOOKS.map(x => ({ id: x.id, name: x.name, order: x.order }));
+    toast('기본 회계(일반·건축·장학·선교)와 항목을 만들었습니다');
+  }
+  const bookName = id => (st.books.find(b => b.id === id) || {}).name || id;
+
+  // 그해 항목표. 없으면 가장 가까운 지난해 것을 씀(재정부장은 그대로 저장)
+  async function loadYear(book, fy) {
+    const key = book + '/' + fy;
+    if (st.years[key]) return st.years[key];
+    const { F, db } = await fs();
+    const d = await F.getDoc(F.doc(db, 'finance', book, 'years', String(fy))).catch(e => { throw fail(e, '항목을 읽을'); });
+    let data = d.exists() ? d.data() : null;
+    if (!data) {
+      for (let y = fy - 1; y >= fy - 5 && !data; y--) {
+        const p = await F.getDoc(F.doc(db, 'finance', book, 'years', String(y))).catch(() => null);
+        if (p && p.exists()) data = { ...p.data(), budget: {}, copiedFrom: y };
+      }
+      if (!data) { const def = DEFAULT_BOOKS.find(x => x.id === book); data = { items: def ? def.items.map(([code, level, name, kind]) => ({ code, level, name, kind })) : [], budget: {} }; }
+      if (canManage()) await F.setDoc(F.doc(db, 'finance', book, 'years', String(fy)), { items: data.items, budget: data.budget || {}, updatedAt: nowIso(), updatedBy: FS.email }).catch(() => {});
+    }
+    data.items = (data.items || []).map((it, i, arr) => ({ ...it, parent: !!(arr[i + 1] && arr[i + 1].kind === it.kind && arr[i + 1].level > it.level) }));
+    st.years[key] = data;
+    return data;
+  }
+  const itemsOf = (yr, kind) => ((yr && yr.items) || []).filter(it => it.kind === kind);
+  // 상위 항목을 고르면 그 아래 항목들까지
+  function codesUnder(yr, code) {
+    const list = (yr && yr.items) || [];
+    const i = list.findIndex(it => it.code === code);
+    if (i < 0) return [code];
+    const out = [code];
+    for (let j = i + 1; j < list.length && list[j].level > list[i].level && list[j].kind === list[i].kind; j++) out.push(list[j].code);
+    return out;
+  }
+  const itemPath = (yr, code) => {        // '일반재정 주정헌금' 처럼 맨 위 항목 이름을 붙여 보여 줌
+    const list = (yr && yr.items) || [];
+    const i = list.findIndex(it => it.code === code);
+    if (i < 0) return '';
+    const names = [list[i].name];
+    let lv = list[i].level;
+    for (let j = i - 1; j >= 0 && lv > 0; j--) if (list[j].level < lv) { names.unshift(list[j].name); lv = list[j].level; }
+    return names.length > 1 ? names[0] + ' ' + names[names.length - 1] : names[0];
+  };
+
   async function loadDir(force) {
     if (st.dir && !force && Date.now() - st.dirAt < 10 * 60 * 1000) return st.dir;
     const { F, db } = await fs();
@@ -47,20 +158,90 @@
       st.dir = snap.docs.map(d => ({ ...d.data(), id: d.id }));
       st.dirAt = Date.now();
     } catch (e) {
-      throw new Error(denied(e) ? '재정용 교인 명단를 읽을 수 없습니다. (financeDirectory 보안 규칙이 아직 없거나, 이 계정에 재정 권한이 없습니다)' : '교인 명단을 읽지 못했습니다: ' + e.message);
+      throw new Error(denied(e) ? '재정용 교인 명단을 읽을 수 없습니다. (financeDirectory 보안 규칙이 아직 없거나, 이 계정에 재정 권한이 없습니다)' : '교인 명단을 읽지 못했습니다: ' + e.message);
     }
     return st.dir;
   }
-  // 이름(띄어쓰기 무시) · 기존 ID(숫자 그대로) · 세대주 이름으로 찾기. 지난 교인(active:false)은 새 입력 목록에서 숨김
+  async function loadDonors(force) {
+    if (st.donors && !force) return st.donors;
+    const { F, db } = await fs();
+    try {
+      const snap = await F.getDocs(F.collection(db, 'finance', '_settings', 'donors'));
+      st.donors = snap.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => (a.no || 0) - (b.no || 0));
+    } catch (e) { st.donors = []; if (!denied(e)) throw e; }
+    return st.donors;
+  }
+  async function loadPeople() { await Promise.all([loadDir(), loadDonors()]); }
+
+  /* ---------- 사람 (교인 + 교인 외) ---------- */
+  const memberById = id => (st.dir || []).find(p => p.id === id);
+  const donorById = id => (st.donors || []).find(d => d.id === String(id));
+  function person(kind, x) {
+    if (!x) return null;
+    return kind === 'm'
+      ? { kind: 'm', id: x.id, shownId: x.legacyId || '', name: x.name, headName: x.headName || '', relation: x.relation || '', householdId: x.householdId || '', active: x.active !== false }
+      : { kind: 'd', id: x.id, shownId: String(x.no || x.id), name: x.name, headName: '', relation: '교인 외', householdId: '', active: x.active !== false };
+  }
+  // 이름(띄어쓰기 무시) · ID(숫자 그대로)로 찾기. 지난 교인은 새 입력 목록에서 숨김
   function findPeople(q, { includeGone = false } = {}) {
     const qs = norm(q), qd = digits(q);
     if (!qs) return [];
-    return (st.dir || []).filter(p => (includeGone || p.active !== false) && (
-      (qd && qd === qs ? String(p.legacyId || '') === qd : false) || norm(p.name).includes(qs)
-    )).sort((a, b) => (b.active !== false) - (a.active !== false) || String(a.name).localeCompare(String(b.name), 'ko'));
+    const byId = qd && qd === qs;
+    const ms = (st.dir || []).map(x => person('m', x)), ds = (st.donors || []).map(x => person('d', x));
+    return ms.concat(ds).filter(p => (includeGone || p.active) && (byId ? p.shownId === qd : norm(p.name).includes(qs)))
+      .sort((a, b) => (b.active - a.active) || ((norm(a.name) === qs ? 0 : 1) - (norm(b.name) === qs ? 0 : 1)) || String(a.name).localeCompare(String(b.name), 'ko'));
+  }
+  function spouseOf(p) {
+    if (!p || p.kind !== 'm' || !p.householdId) return null;
+    const fam = (st.dir || []).filter(x => x.householdId === p.householdId && x.id !== p.id);
+    const want = p.relation === '세대주' ? '배우자' : p.relation === '배우자' ? '세대주' : '';
+    const s = want && fam.find(x => x.relation === want);
+    return s ? person('m', s) : null;
+  }
+  // 기록에 보일 이름 · ID (교적에서 이름이 바뀌면 따라감)
+  function whoOf(e) {
+    if (e.memberId) { const m = memberById(e.memberId); return { id: m ? (m.legacyId || '') : '', name: m ? m.name : '(교적에서 지워진 분)' }; }
+    if (e.donorId) { const d = donorById(e.donorId); return { id: d ? String(d.no) : e.donorId, name: d ? d.name : '(교인 외)' }; }
+    return { id: '0', name: e.nameText || '' };
+  }
+  const spouseName = e => e.spouseId ? ((memberById(e.spouseId) || {}).name || '') : '';
+
+  /* ---------- 기록 ---------- */
+  async function queryEntries(book, from, to, kind = 'in') {
+    const { F, db } = await fs();
+    const col = F.collection(db, 'finance', book, 'entries');
+    let snap;
+    try { snap = await F.getDocs(F.query(col, F.where('date', '>=', from), F.where('date', '<=', to))); }
+    catch (e) { throw fail(e, '기록을 읽을'); }
+    return snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => !e.deleted && (e.kind || 'in') === kind)
+      .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }
+  const strip = e => { const o = {}; ['date', 'fy', 'week', 'code', 'memberId', 'donorId', 'nameText', 'spouseId', 'amount', 'channel', 'memo', 'deleted'].forEach(k => { if (e[k] !== undefined) o[k] = e[k]; }); return o; };
+  async function saveEntry(book, e, before) {
+    const { F, db } = await fs();
+    const id = e.id || newId('E');
+    const data = { ...e, book, updatedAt: nowIso(), updatedBy: FS.email };
+    delete data.id;
+    if (!before) { data.createdAt = data.updatedAt; data.createdBy = FS.email; data.deleted = false; }
+    const b = F.writeBatch(db);
+    b.set(F.doc(db, 'finance', book, 'entries', id), data);
+    if (before) b.set(F.doc(db, 'finance', book, 'log', newId('L')), { at: data.updatedAt, by: FS.email, action: data.deleted ? 'delete' : 'update', entryId: id, before: strip(before), after: strip(data) });
+    try { await b.commit(); } catch (x) { throw fail(x, '저장'); }
+    return { ...data, id };
+  }
+  async function saveMany(book, list) {
+    const { F, db } = await fs();
+    for (let i = 0; i < list.length; i += 400) {
+      const b = F.writeBatch(db);
+      list.slice(i, i + 400).forEach(e => {
+        const t = nowIso();
+        b.set(F.doc(db, 'finance', book, 'entries', newId('E')), { ...e, book, createdAt: t, createdBy: FS.email, updatedAt: t, updatedBy: FS.email, deleted: false });
+      });
+      try { await b.commit(); } catch (x) { throw fail(x, '저장'); }
+    }
   }
 
-  /* ---------- 화면 틀 ---------- */
+  /* ====================== 화면 틀 ====================== */
   function shell() {
     document.body.classList.add('fin-mode');
     document.title = `${O.churchName} 교적·재정 — 재정`;
@@ -76,9 +257,7 @@
               <button class="fb fb-blue" data-out>로그아웃</button>
             </div>
             <button class="fb fb-gray" data-newtab>새탭에서 열기</button>
-            <label class="fin-book">재정종류 :
-              <select data-book>${BOOKS.map(b => `<option ${b === st.book ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
-            </label>
+            <label class="fin-book">재정종류 : <select data-book></select></label>
           </div>
           <div class="fin-box">
             <div class="fin-h"># 주요 메뉴</div>
@@ -89,20 +268,30 @@
             <ul class="fin-menu">${MENU_ADMIN.map(item).join('')}</ul>
           </div>
         </aside>
-        <main class="fin-main" id="finMain"></main>
+        <main class="fin-main" id="finMain"><div class="fin-panel">불러오는 중…</div></main>
       </div>`;
     $('[data-back]')?.addEventListener('click', back);
     $('[data-out]').addEventListener('click', () => { leave(); O.onLogout(); });
     $('[data-newtab]').addEventListener('click', () => window.open(location.href, '_blank', 'noopener'));
-    $('[data-book]').addEventListener('change', e => { st.book = e.target.value; try { localStorage.setItem('gj_fin_book', st.book); } catch (x) { /* 무시 */ } render(); });
+    $('[data-book]').addEventListener('change', e => { st.book = e.target.value; ls.set('gj_fin_book2', st.book); if (st.rec) { st.rec.list = []; st.rec.searched = false; st.rec.code = ''; st.rec.editing = null; } if (st.srch) { st.srch.list = []; st.srch.searched = false; st.srch.code = ''; } render(); });
     $$('[data-go]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); go(a.dataset.go); }));
+    boot();
+  }
+  async function boot() {
+    try { await loadBooks(); }
+    catch (e) { $('#finMain').innerHTML = `<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    fillBookSelect();
     render();
+  }
+  function fillBookSelect() {
+    const sel = $('[data-book]');
+    if (!sel) return;
+    sel.innerHTML = st.books.length ? st.books.map(b => `<option value="${esc(b.id)}" ${b.id === st.book ? 'selected' : ''}>${esc(b.name)}</option>`).join('') : '<option>(회계 없음)</option>';
   }
   function leave() { document.body.classList.remove('fin-mode'); }
   function back() { leave(); O.onBack(); }
   function go(v) {
-    st.view = v;
-    try { localStorage.setItem('gj_fin_view', v); } catch (e) { /* 무시 */ }
+    st.view = v; ls.set('gj_fin_view', v);
     $$('[data-go]').forEach(a => a.classList.toggle('on', a.dataset.go === v));
     render();
     window.scrollTo(0, 0);
@@ -113,22 +302,631 @@
   function render() {
     const m = $('#finMain');
     if (!m) return;
-    const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
-    const label = (all.find(x => x[0] === st.view) || all[0])[1];
-    if (st.view === 'dir') return viewDir(m);
+    if (!st.books.length && !['dir', 'roles', 'security', 'install', 'donors'].includes(st.view)) {
+      m.innerHTML = `${title('재정')}<div class="fin-panel">아직 회계가 만들어지지 않았습니다. 재정부장이나 담임목사가 재정 화면을 한 번 열면 기본 회계가 만들어집니다.</div>${footer()}`;
+      return;
+    }
+    const views = { income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
     if (st.view === 'roles' && isOwner()) return viewRoles(m);
-    if (st.view === 'security') return viewSecurity(m);
-    if (st.view === 'install') return viewInstall(m);
-    const n = STAGE[st.view];
-    m.innerHTML = `${title(label.replace(/^\d+\./, ''))}
-      <div class="fin-panel fin-soon">
-        <b>${esc(st.book)} · ${esc(label.replace(/^\d+\./, ''))}</b>
-        <p>이 화면은 ${n ? `<b>${n}단계</b>에서` : '다음 단계에서'} 지금 쓰시는 프로그램과 같은 모양으로 만듭니다.</p>
-        <p class="fin-muted">지금(2단계)은 교인 찾기 · 재정 권한 관리 · 보안 점검이 됩니다.</p>
-      </div>${footer()}`;
+    if (views[st.view]) return views[st.view](m);
+    const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
+    const label = ((all.find(x => x[0] === st.view) || all[0])[1]).replace(/^\d+\./, '');
+    m.innerHTML = `${title(label)}
+      <div class="fin-panel fin-soon"><b>${esc(bookName(st.book))} · ${esc(label)}</b>
+        <p>이 화면은 <b>${STAGE[st.view] || '다음'}단계</b>에서 지금 쓰시는 프로그램과 같은 모양으로 만듭니다.</p></div>${footer()}`;
   }
 
-  /* ---------- 교인 찾기 (이름 · 기존 ID) ---------- */
+  /* ---------- 공용: 항목 고르기 ---------- */
+  function itemOptions(yr, kind, cur, { leafOnly = true, blank = true } = {}) {
+    return (blank ? '<option value=""></option>' : '') + itemsOf(yr, kind).map(it =>
+      `<option value="${esc(it.code)}" ${it.code === cur ? 'selected' : ''} ${leafOnly && it.parent ? 'disabled' : ''}>${'　　'.repeat(it.level)}${esc(it.name)}</option>`).join('');
+  }
+  function fySelect(cur) {
+    const now = fyOf(today());
+    const ys = [];
+    for (let y = now + 1; y >= now - 6; y--) ys.push(y);
+    return ys.map(y => `<option ${y === Number(cur) ? 'selected' : ''}>${y}</option>`).join('');
+  }
+  // 기간 빠르게 고르기
+  function periodOf(kind) {
+    const t = new Date(), d0 = new Date(t);
+    if (kind === 'today') return [today(), today()];
+    if (kind === 'week') { d0.setDate(t.getDate() - t.getDay()); return [ymd(d0), today()]; }
+    if (kind === 'lastweek') { d0.setDate(t.getDate() - t.getDay() - 7); const e = new Date(d0); e.setDate(d0.getDate() + 6); return [ymd(d0), ymd(e)]; }
+    if (kind === 'month') return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), today()];
+    if (kind === 'lastmonth') return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
+    if (kind === 'fy') return fyRange(fyOf(today()));
+    if (kind === 'lastfy') return fyRange(fyOf(today()) - 1);
+    return [today(), today()];
+  }
+  const PERIODS = [['today', '오늘'], ['week', '이번 주'], ['lastweek', '지난 주'], ['month', '이번 달'], ['lastmonth', '지난 달'], ['fy', '올해(회계연도)'], ['lastfy', '지난해']];
+  function bindPeriod(m, onPick) {
+    const btn = $('[data-pbtn]', m), menu = $('[data-pmenu]', m);
+    btn.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) document.addEventListener('click', () => { menu.hidden = true; }, { once: true }); });
+    $$('[data-p]', menu).forEach(b => b.addEventListener('click', () => { menu.hidden = true; onPick(periodOf(b.dataset.p)); }));
+  }
+  const periodHtml = () => `<span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button>
+    <span class="fin-pmenu" data-pmenu hidden>${PERIODS.map(([k, l]) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</span></span>`;
+
+  /* ---------- 공용: 엑셀·CSV 내려받기 ---------- */
+  function download(name, text, type) {
+    const blob = new Blob([text], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  // 지금 쓰는 프로그램처럼 HTML 표 형식의 .xls (엑셀에서 그대로 열림)
+  function downloadXls(name, head, rows, caption) {
+    const cell = (v, num) => `<td${num ? ' style="mso-number-format:\\#\\,0;text-align:right"' : ''}>${esc(v)}</td>`;
+    const html = `<meta http-equiv=Content-Type content="text/html; charset=utf-8"><style>td{mso-number-format:\\@;}</style>${caption ? `<p>${esc(caption)}</p>` : ''}
+<table border="1"><tr>${head.map(h => `<td style="background:#eeeeee;text-align:center">${esc(h.t)}</td>`).join('')}</tr>
+${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, head[i].num)).join('')}</tr>`).join('\n')}</table>`;
+    download(name + '.xls', '﻿' + html, 'application/vnd.ms-excel;charset=utf-8');
+  }
+  function downloadCsv(name, head, rows) {
+    const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    download(name + '.csv', '﻿' + [head.map(h => h.t)].concat(rows).map(r => r.map(q).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+  }
+
+  /* ====================== 5. 수입(헌금)기록 ====================== */
+  function recState() {
+    if (!st.rec) {
+      const [from, to] = periodOf('week');
+      st.rec = { from, to, date: today(), week: weekOf(today()), fy: fyOf(today()), code: '', channel: '오프라인', unit: 1,
+        who: null, nameText: '', amount: '', memo: '', spouseOn: true, keepMemo: false, keepAmount: false, keepName: false,
+        quickSave: false, live: true, idMode: false, list: [], searched: false, last: '', editing: null };
+    }
+    return st.rec;
+  }
+  async function viewIncome(m) {
+    const r = recState();
+    m.innerHTML = `${title('수입헌금기록')}<div class="fin-panel">불러오는 중…</div>`;
+    let yr;
+    try { [yr] = await Promise.all([loadYear(st.book, r.fy), loadPeople()]); }
+    catch (e) { m.innerHTML = `${title('수입헌금기록')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    const unitTxt = u => u === 1 ? '₩0' : u === 1000 ? '₩1,000' : '₩10,000';
+    m.innerHTML = `${title('수입헌금기록')}
+      <div class="fin-note">※ 금액 입력시 키보드입력 R : 숫자*100 , T : 숫자*1000 , Y : 숫자*10000 으로 입력 입니다.</div>
+      <table class="fin-form fin-rec">
+        <tr><th>기간검색</th>
+          <td><input class="fi fi-date" data-from value="${compact(r.from)}"> ~ <input class="fi fi-date" data-to value="${compact(r.to)}"> ${periodHtml()} <button class="fb fb-red" data-search>검색</button></td>
+          <td colspan="2" class="fin-bookcell"><span class="fin-booklbl">재정종류 :</span> <span class="fin-bookname">${esc(bookName(st.book))}</span>
+            <button class="fb fb-sky" data-multi>다중 입력하기</button></td></tr>
+        <tr><th>날짜</th><td><input class="fi fi-date fi-yellow" data-date value="${compact(r.date)}"></td>
+          <th>예배시간</th><td><select class="fi" data-week><option value=""></option>${[1, 2, 3, 4, 5].map(w => `<option ${Number(r.week) === w ? 'selected' : ''}>${w}</option>`).join('')}</select> 주
+            <span class="fin-hint">※ 날짜를 넣으면 몇째 주가 자동으로 들어갑니다. 직접 바꿀 수도 있습니다.</span></td></tr>
+        <tr><th>수입항목</th>
+          <td><select class="fi" data-fy>${fySelect(r.fy)}</select>
+            <select class="fi fi-item" data-code>${itemOptions(yr, 'in', r.code)}</select>
+            <input class="fi fi-yellow" data-iname placeholder="항목명을 입력하세요" style="width:140px">
+            <input class="fi" data-icode placeholder="코드를 입력하세요" style="width:120px"></td>
+          <th>입금(은행)구분</th><td><select class="fi" data-channel>${CHANNELS.map(c => `<option ${c === r.channel ? 'selected' : ''}>${c}</option>`).join('')}</select></td></tr>
+        <tr><th><label><input type="radio" name="idm" value="id" ${r.idMode ? 'checked' : ''}>ID</label> <label><input type="radio" name="idm" value="name" ${r.idMode ? '' : 'checked'}>이름</label></th>
+          <td class="fin-who"><input class="fi fi-gray" data-pid placeholder="아이디" style="width:80px" value="${esc(r.who ? r.who.shownId : (r.nameText ? '0' : ''))}">
+            <input class="fi" data-pname placeholder="이름" style="width:130px" value="${esc(r.who ? r.who.name : r.nameText)}"><button class="fb fb-gray fb-sm" data-psearch>검색</button>
+            <label class="fin-chk"><input type="checkbox" data-quick ${r.quickSave ? 'checked' : ''}>이름 선택 후 바로 저장</label>
+            <div class="fin-pop" data-pop hidden></div></td>
+          <th>금 액</th><td><input class="fi fi-amt" data-amt value="${esc(r.amount)}"> <input class="fi fi-gray fi-amt2" data-amt2 readonly tabindex="-1">
+            ${[1, 1000, 10000].map(u => `<label class="fin-chk fin-unit"><input type="radio" name="unit" value="${u}" ${r.unit === u ? 'checked' : ''}>${unitTxt(u)}</label>`).join('')}</td></tr>
+        <tr><th>비 고</th>
+          <td><input class="fi" data-memo style="width:100%;max-width:420px" value="${esc(r.memo)}"></td>
+          <th>배 우 자</th><td><input class="fi" data-spouse readonly tabindex="-1" style="width:120px"> <label class="fin-chk" title="체크하면 배우자를 함께 적습니다"><input type="checkbox" data-spon ${r.spouseOn ? 'checked' : ''}>함께</label></td></tr>
+        <tr><td colspan="4" class="fin-keeps">
+          <label class="fin-chk"><input type="checkbox" data-keep="keepMemo" ${r.keepMemo ? 'checked' : ''}><b>비고 입력값 유지</b></label>
+          <label class="fin-chk"><input type="checkbox" data-keep="keepAmount" ${r.keepAmount ? 'checked' : ''}><b>금액 입력값 유지</b></label>
+          <label class="fin-chk"><input type="checkbox" data-keep="keepName" ${r.keepName ? 'checked' : ''}><b>이름 입력값 유지</b></label></td></tr>
+      </table>
+      <table class="fin-form fin-savebar"><tr>
+        <td class="fin-savecell"><button class="fb fb-save" data-save>💾 ${r.editing ? '수정 저장' : '저장'}</button>
+          ${r.editing ? '<button class="fb fb-gray" data-cancel>수정 취소</button>' : ''}
+          <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-blue" data-bulk>엑셀일괄입력</button></td>
+        <td class="fin-lastcell">최종입력 : <span data-last>${esc(r.last || '-')}</span>
+          <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> | <b data-count></b></td>
+      </tr></table>
+      <div data-list></div>${footer()}`;
+
+    const el = s => $(s, m);
+    const curYr = () => st.years[st.book + '/' + r.fy];
+    // 날짜 → 주 · 회계연도 자동
+    const onDate = () => {
+      const d = parseDay(el('[data-date]').value);
+      if (!d) return;
+      const changed = d !== r.date;
+      r.date = d;
+      if (changed || r.week === '') { r.week = weekOf(d); el('[data-week]').value = String(r.week); }
+      const fy = fyOf(d);
+      if (fy !== r.fy) { r.fy = fy; el('[data-fy]').value = String(fy); reloadItems(); }
+    };
+    el('[data-date]').addEventListener('change', onDate);
+    el('[data-date]').addEventListener('keyup', () => { if (digits(el('[data-date]').value).length === 8) onDate(); });
+    el('[data-week]').addEventListener('change', e => { r.week = e.target.value ? Number(e.target.value) : ''; });
+    const reloadItems = async () => {
+      const y = await loadYear(st.book, r.fy).catch(err => { toast(err.message); return null; });
+      if (!y) return;
+      el('[data-code]').innerHTML = itemOptions(y, 'in', r.code);
+    };
+    el('[data-fy]').addEventListener('change', e => { r.fy = Number(e.target.value); reloadItems(); });
+    el('[data-code]').addEventListener('change', e => { r.code = e.target.value; el('[data-icode]').value = r.code; el('[data-iname]').value = ''; });
+    el('[data-iname]').addEventListener('input', e => {
+      const q = norm(e.target.value); if (!q) return;
+      const it = itemsOf(curYr(), 'in').find(x => !x.parent && norm(x.name) === q) || itemsOf(curYr(), 'in').find(x => !x.parent && norm(x.name).includes(q));
+      if (it) { r.code = it.code; el('[data-code]').value = it.code; el('[data-icode]').value = it.code; }
+    });
+    el('[data-icode]').addEventListener('input', e => {
+      const it = itemsOf(curYr(), 'in').find(x => x.code === e.target.value.trim());
+      if (it && !it.parent) { r.code = it.code; el('[data-code]').value = it.code; }
+    });
+    if (r.code) el('[data-icode]').value = r.code;
+    el('[data-channel]').addEventListener('change', e => { r.channel = e.target.value; });
+    $$('input[name=idm]', m).forEach(x => x.addEventListener('change', () => { r.idMode = x.value === 'id' && x.checked; (r.idMode ? el('[data-pid]') : el('[data-pname]')).focus(); }));
+    // 금액: 단위 · R/T/Y
+    const showAmt = () => { const n = Number(digits(el('[data-amt]').value)) * r.unit; el('[data-amt2]').value = n ? won(n) : ''; };
+    el('[data-amt]').addEventListener('input', e => { const v = digits(e.target.value); e.target.value = v ? won(v) : ''; r.amount = e.target.value; showAmt(); });
+    el('[data-amt]').addEventListener('keydown', e => {
+      const mul = { r: 100, t: 1000, y: 10000 }[String(e.key).toLowerCase()];
+      if (mul) { e.preventDefault(); const v = Number(digits(e.target.value)) || 0; e.target.value = v ? won(v * mul) : ''; r.amount = e.target.value; showAmt(); }
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+    });
+    $$('input[name=unit]', m).forEach(x => x.addEventListener('change', () => { r.unit = Number(x.value); showAmt(); }));
+    showAmt();
+    el('[data-memo]').addEventListener('input', e => { r.memo = e.target.value; });
+    el('[data-memo]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    $$('[data-keep]', m).forEach(x => x.addEventListener('change', () => { r[x.dataset.keep] = x.checked; }));
+    el('[data-quick]').addEventListener('change', e => { r.quickSave = e.target.checked; });
+    el('[data-live]').addEventListener('change', e => { r.live = e.target.checked; });
+    el('[data-spon]').addEventListener('change', e => { r.spouseOn = e.target.checked; showSpouse(); });
+    const showSpouse = () => { const s = r.spouseOn && r.who ? spouseOf(r.who) : null; el('[data-spouse]').value = s ? s.name : ''; };
+    showSpouse();
+
+    // 사람 고르기
+    const pop = el('[data-pop]');
+    const pick = p => {
+      r.who = p; r.nameText = '';
+      el('[data-pid]').value = p.shownId; el('[data-pname]').value = p.name;
+      pop.hidden = true; showSpouse();
+      if (r.quickSave) save(); else el('[data-amt]').focus();
+    };
+    const setNameOnly = () => {
+      r.who = null; r.nameText = el('[data-pname]').value.trim();
+      el('[data-pid]').value = '0'; pop.hidden = true; showSpouse(); el('[data-amt]').focus();
+    };
+    const search = () => {
+      const q = r.idMode ? el('[data-pid]').value.trim() : el('[data-pname]').value.trim();
+      if (!q) return;
+      if (r.idMode && q === '0') { el('[data-pname]').focus(); return; }
+      const list = findPeople(q).slice(0, 30);
+      if (list.length === 1 && (r.idMode || norm(list[0].name) === norm(q))) { pick(list[0]); return; }
+      pop.innerHTML = (list.length ? list.map((p, i) => `<button type="button" data-i="${i}" class="${p.kind === 'd' ? 'donor' : ''}"><b>${esc(p.name)}</b>
+          <span>ID ${esc(p.shownId || '-')}</span><span>${p.kind === 'd' ? '교인 외' : `세대주 ${esc(p.headName || '-')} · ${esc(p.relation || '-')}`}</span></button>`).join('')
+        : `<div class="fin-pop-empty">‘${esc(q)}’ 교인을 찾지 못했습니다.</div>`) +
+        (r.idMode ? '' : `<div class="fin-pop-foot"><button type="button" class="fb fb-gray fb-sm" data-zero>ID 0 으로 이름만 적기</button>
+          <button type="button" class="fb fb-blue fb-sm" data-newdonor>교인 외 헌금자로 등록</button></div>`);
+      pop.hidden = false;
+      $$('[data-i]', pop).forEach(b => b.addEventListener('click', () => pick(list[Number(b.dataset.i)])));
+      $('[data-zero]', pop)?.addEventListener('click', setNameOnly);
+      $('[data-newdonor]', pop)?.addEventListener('click', async () => {
+        const d = await addDonor(el('[data-pname]').value.trim());
+        if (d) pick(person('d', d));
+      });
+    };
+    el('[data-psearch]').addEventListener('click', search);
+    el('[data-pname]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+    el('[data-pid]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); r.idMode = true; $('input[name=idm][value=id]', m).checked = true; search(); } });
+    el('[data-pname]').addEventListener('input', () => { if (r.who) { r.who = null; el('[data-pid]').value = ''; showSpouse(); } r.nameText = ''; });
+
+    // 저장
+    const save = async () => {
+      onDate();
+      const amount = Number(digits(el('[data-amt]').value)) * r.unit;
+      const it = itemsOf(curYr(), 'in').find(x => x.code === r.code);
+      if (!r.date) return toast('날짜를 확인해 주세요 (예: 20261202)');
+      if (!it || it.parent) return toast('수입항목을 골라 주세요');
+      if (!r.who && !el('[data-pname]').value.trim()) return toast('이름을 넣어 주세요');
+      if (!r.who && !r.nameText) { if (el('[data-pid]').value.trim() !== '0') return toast('이름 옆 [검색]으로 교인을 고르거나, ID 0으로 이름만 적어 주세요'); r.nameText = el('[data-pname]').value.trim(); }
+      if (!amount) return toast('금액을 넣어 주세요');
+      const sp = r.spouseOn && r.who ? spouseOf(r.who) : null;
+      const e = {
+        kind: 'in', fy: r.fy, week: r.week === '' ? weekOf(r.date) : Number(r.week), date: r.date, code: r.code, itemName: it.name,
+        memberId: r.who && r.who.kind === 'm' ? r.who.id : '', donorId: r.who && r.who.kind === 'd' ? r.who.id : '',
+        nameText: r.who ? '' : r.nameText, householdId: r.who ? r.who.householdId : '', spouseId: sp ? sp.id : '',
+        amount, channel: r.channel, memo: el('[data-memo]').value.trim()
+      };
+      busy(true);
+      try {
+        const before = r.editing;
+        const saved = await saveEntry(st.book, before ? { ...before, ...e } : e, before);
+        r.last = `${compact(saved.date)} ${it.name} ${whoOf(saved).name} ${won(saved.amount)}`;
+        toast(before ? '고쳤습니다' : '저장했습니다');
+        r.editing = null;
+        if (!r.keepMemo) r.memo = '';
+        if (!r.keepAmount) r.amount = '';
+        if (!r.keepName) { r.who = null; r.nameText = ''; }
+        if (r.live) {
+          if (saved.date < r.from) r.from = saved.date;
+          if (saved.date > r.to) r.to = saved.date;
+          r.list = await queryEntries(st.book, r.from, r.to);
+        }
+        await viewIncome(m);
+        const f = r.keepName ? '[data-amt]' : (r.idMode ? '[data-pid]' : '[data-pname]');
+        $(f, m)?.focus();
+      } catch (x) { toast(x.message); }
+      finally { busy(false); }
+    };
+    el('[data-save]').addEventListener('click', save);
+    el('[data-cancel]')?.addEventListener('click', () => { r.editing = null; r.who = null; r.nameText = ''; r.amount = ''; r.memo = ''; viewIncome(m); });
+
+    // 검색 · 목록
+    const runSearch = async () => {
+      const a = parseDay(el('[data-from]').value), b = parseDay(el('[data-to]').value);
+      if (!a || !b || a > b) return toast('기간을 확인해 주세요 (예: 20261129 ~ 20261202)');
+      r.from = a; r.to = b;
+      busy(true);
+      try { r.list = await queryEntries(st.book, a, b); r.searched = true; drawList(); } catch (x) { toast(x.message); } finally { busy(false); }
+    };
+    el('[data-search]').addEventListener('click', runSearch);
+    bindPeriod(m, ([a, b]) => { el('[data-from]').value = compact(a); el('[data-to]').value = compact(b); runSearch(); });
+    const HEAD = [{ t: 'No.' }, { t: '회계년도' }, { t: '주' }, { t: '날짜' }, { t: 'CODE' }, { t: '항 목' }, { t: 'ID' }, { t: '이 름' }, { t: '금 액', num: true }, { t: '배우자' }, { t: '입금구분' }, { t: '비 고' }];
+    const rowsOf = () => r.list.map((e, i) => { const w = whoOf(e); return [r.list.length - i, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || curYr(), e.code) || e.itemName || '', w.id, w.name, e.amount, spouseName(e), e.channel, e.memo || '']; });
+    const drawList = () => {
+      const total = r.list.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      el('[data-count]').textContent = `검색결과 (${r.list.length}건, 합계 : ${won(total)})`;
+      el('[data-list]').innerHTML = r.list.length ? `<table class="fin-list fin-entries"><thead><tr>${HEAD.map(h => `<th>${h.t}</th>`).join('')}<th>수 정</th><th>삭 제</th></tr></thead><tbody>
+        ${rowsOf().map((row, i) => `<tr class="${r.editing && r.editing.id === r.list[i].id ? 'editing' : ''}">${row.map((v, j) => `<td class="${j === 8 ? 'num' : j === 5 || j === 11 ? 'left' : ''}">${esc(j === 8 ? won(v) : v)}</td>`).join('')}
+          <td><button class="fin-ico ok" data-edit="${i}" title="수정">✔</button></td><td><button class="fin-ico del" data-del="${i}" title="삭제">✖</button></td></tr>`).join('')}</tbody></table>`
+        : '<div class="fin-panel"><b>검색된 수입기록이 없습니다.</b></div>';
+      $$('[data-edit]', m).forEach(b => b.addEventListener('click', () => {
+        const e = r.list[Number(b.dataset.edit)];
+        r.editing = e; r.date = e.date; r.week = e.week; r.fy = e.fy; r.code = e.code; r.channel = e.channel || '오프라인';
+        r.who = e.memberId ? person('m', memberById(e.memberId)) : e.donorId ? person('d', donorById(e.donorId)) : null;
+        r.nameText = e.nameText || ''; r.unit = 1; r.amount = won(e.amount); r.memo = e.memo || ''; r.spouseOn = !!e.spouseId || !r.who;
+        viewIncome(m).then(() => window.scrollTo(0, 0));
+      }));
+      $$('[data-del]', m).forEach(b => b.addEventListener('click', async () => {
+        const e = r.list[Number(b.dataset.del)];
+        if (!confirm(`${compact(e.date)} ${whoOf(e).name} ${won(e.amount)}원 기록을 삭제할까요?`)) return;
+        busy(true);
+        try { await saveEntry(st.book, { ...e, deleted: true, deletedAt: nowIso(), deletedBy: FS.email }, e); r.list = r.list.filter(x => x.id !== e.id); drawList(); toast('삭제했습니다'); }
+        catch (x) { toast(x.message); } finally { busy(false); }
+      }));
+    };
+    el('[data-xls]').addEventListener('click', () => downloadXls(`수입헌금기록_${bookName(st.book)}_${compact(r.from)}-${compact(r.to)}`, HEAD, rowsOf(), `${bookName(st.book)} 수입헌금기록 · 기간 : ${compact(r.from)}~${compact(r.to)}`));
+    el('[data-csv]').addEventListener('click', () => downloadCsv(`수입헌금기록_${bookName(st.book)}_${compact(r.from)}-${compact(r.to)}`, HEAD, rowsOf()));
+    el('[data-multi]').addEventListener('click', () => openMulti(m));
+    el('[data-bulk]').addEventListener('click', () => openBulk(m));
+    if (!r.searched) { r.searched = true; try { r.list = await queryEntries(st.book, r.from, r.to); } catch (x) { toast(x.message); } }
+    drawList();
+  }
+
+  /* ---------- 교인 외 헌금자 등록 ---------- */
+  async function addDonor(name, memo = '') {
+    name = String(name || '').trim();
+    if (!name) { toast('이름을 먼저 넣어 주세요'); return null; }
+    await loadDonors(true);
+    const same = st.donors.filter(d => norm(d.name) === norm(name));
+    if (same.length && !confirm(`교인 외 헌금자에 ‘${name}’(${same.map(d => d.no).join(', ')}번)이 이미 있습니다. 그래도 새로 등록할까요?`)) return null;
+    if (!same.length && !confirm(`‘${name}’ 님을 교인 외 헌금자로 등록할까요?\n(교적에는 들어가지 않고 재정에만 등록됩니다)`)) return null;
+    const { F, db } = await fs();
+    busy(true);
+    try {
+      for (let t = 0; t < 5; t++) {
+        const no = Math.max(DONOR_START - 1, ...st.donors.map(d => Number(d.no) || 0)) + 1 + t;
+        const ref = F.doc(db, 'finance', '_settings', 'donors', String(no));
+        const ok = await F.runTransaction(db, async tx => {
+          const cur = await tx.get(ref);
+          if (cur.exists()) return false;
+          tx.set(ref, { no, name, memo, active: true, createdAt: nowIso(), createdBy: FS.email, updatedBy: FS.email });
+          return true;
+        });
+        if (ok !== false) { await loadDonors(true); toast(`${name} 님을 ${no}번으로 등록했습니다`); return st.donors.find(d => d.no === no) || { id: String(no), no, name, active: true }; }
+      }
+      throw new Error('번호를 정하지 못했습니다. 다시 눌러 주세요.');
+    } catch (e) { toast(denied(e) ? '등록 권한이 없습니다 (보안 규칙에 donors 줄이 있는지 확인해 주세요)' : e.message); return null; }
+    finally { busy(false); }
+  }
+  async function viewDonors(m) {
+    m.innerHTML = `${title('교인 외 헌금자')}
+      <div class="fin-note">※ 교적에 없는 분(타교인·가족 중 비교인·단체 등)을 재정에만 등록합니다. ${DONOR_START}번부터 번호가 붙고, 기부금 영수증도 교인과 똑같이 발급됩니다.</div>
+      <table class="fin-form"><tr><th>이름</th><td><input class="fi" data-dname style="width:180px"> 비고 <input class="fi" data-dmemo style="width:260px" placeholder="예: 타교인, 단체"></td>
+        <td class="fin-right"><button class="fb fb-blue" data-dadd>등록</button></td></tr></table>
+      <div data-dlist><div class="fin-panel">불러오는 중…</div></div>${footer()}`;
+    const draw = async () => {
+      try { await loadDonors(true); } catch (e) { $('[data-dlist]', m).innerHTML = `<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+      $('[data-dlist]', m).innerHTML = `<div class="fin-count">교인 외 헌금자 ${st.donors.length}명</div>
+        <table class="fin-list"><thead><tr><th>ID</th><th>이 름</th><th>비 고</th><th>등록일</th><th>사용</th></tr></thead><tbody>
+        ${st.donors.length ? st.donors.map(d => `<tr class="${d.active === false ? 'gone' : ''}"><td>${esc(d.no)}</td><td>${esc(d.name)}</td><td class="left">${esc(d.memo || '')}</td><td>${esc(String(d.createdAt || '').slice(0, 10))}</td>
+          <td><button class="fb fb-gray fb-sm" data-tog="${esc(d.id)}">${d.active === false ? '다시 쓰기' : '그만 쓰기'}</button></td></tr>`).join('')
+          : '<tr><td colspan="5" class="fin-empty">아직 등록한 분이 없습니다.</td></tr>'}</tbody></table>`;
+      $$('[data-tog]', m).forEach(b => b.addEventListener('click', async () => {
+        const d = st.donors.find(x => x.id === b.dataset.tog);
+        const { F, db } = await fs();
+        const { id, ...rest } = d;
+        try { await F.setDoc(F.doc(db, 'finance', '_settings', 'donors', id), { ...rest, active: d.active === false, updatedAt: nowIso(), updatedBy: FS.email }); draw(); }
+        catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); }
+      }));
+    };
+    $('[data-dadd]', m).addEventListener('click', async () => { if (await addDonor($('[data-dname]', m).value, $('[data-dmemo]', m).value.trim())) { $('[data-dname]', m).value = ''; $('[data-dmemo]', m).value = ''; draw(); } });
+    draw();
+  }
+
+  /* ---------- 다중 입력하기: 날짜·항목·구분은 같고, 사람·금액만 여러 줄 ---------- */
+  async function openMulti(m) {
+    const r = recState();
+    const yr = st.years[st.book + '/' + r.fy];
+    const it = itemsOf(yr, 'in').find(x => x.code === r.code && !x.parent);
+    if (!it) { toast('먼저 위에서 수입항목을 골라 주세요'); return; }
+    const box = document.createElement('div');
+    box.className = 'fin-modal';
+    const N = 15;
+    box.innerHTML = `<div class="fin-modal-in">
+      <h3>다중 입력하기 <span class="fin-muted">${esc(bookName(st.book))} · ${compact(r.date)} (${r.week}주) · ${esc(it.name)} · ${esc(r.channel)}</span></h3>
+      <div class="fin-hint">이름 또는 ID를 넣고 Tab을 누르면 교인을 찾습니다. 금액은 R·T·Y 단축키를 쓸 수 있습니다. 찾지 못한 이름은 ID 0(이름만)으로 저장됩니다.</div>
+      <table class="fin-list fin-multi"><thead><tr><th>No.</th><th>ID / 이름</th><th>찾은 분</th><th>금액</th><th>비고</th></tr></thead><tbody>
+      ${Array.from({ length: N }, (_, i) => `<tr data-row="${i}"><td>${i + 1}</td><td><input class="fi" data-q></td><td class="left" data-found></td><td><input class="fi fi-amt" data-a></td><td><input class="fi" data-memo></td></tr>`).join('')}
+      </tbody></table>
+      <div class="fin-actions"><button class="fb fb-save" data-ok>모두 저장</button> <button class="fb fb-gray" data-close>닫기</button> <b data-sum></b></div></div>`;
+    document.body.appendChild(box);
+    const rows = $$('[data-row]', box).map(tr => ({ tr, who: null, name: '' }));
+    const sum = () => { const t = rows.reduce((s, x) => s + (Number(digits($('[data-a]', x.tr).value)) || 0), 0); $('[data-sum]', box).textContent = `합계 ${won(t)}원`; };
+    rows.forEach(x => {
+      const q = $('[data-q]', x.tr), a = $('[data-a]', x.tr), f = $('[data-found]', x.tr);
+      q.addEventListener('change', () => {
+        const v = q.value.trim(); x.who = null; x.name = '';
+        if (!v) { f.textContent = ''; return; }
+        const byId = digits(v) === norm(v);
+        const exact = findPeople(v).filter(p => byId || norm(p.name) === norm(v));
+        if (exact.length === 1) { x.who = exact[0]; f.innerHTML = `${esc(x.who.name)} <span class="fin-muted">ID ${esc(x.who.shownId || '-')} · ${esc(x.who.kind === 'd' ? '교인 외' : '세대주 ' + (x.who.headName || '-'))}</span>`; }
+        else if (exact.length > 1) { f.innerHTML = `<select class="fi" data-dup>${exact.map((p, i) => `<option value="${i}">${esc(p.name)} (ID ${esc(p.shownId || '-')} · 세대주 ${esc(p.headName || '-')})</option>`).join('')}</select>`; x.who = exact[0]; $('[data-dup]', f).addEventListener('change', e => { x.who = exact[Number(e.target.value)]; }); }
+        else if (byId) { f.innerHTML = `<span class="fin-bad">ID ${esc(v)} 없음</span>`; }
+        else { x.name = v; f.innerHTML = `<span class="fin-muted">ID 0 · ${esc(v)} (이름만)</span>`; }
+      });
+      a.addEventListener('input', () => { const v = digits(a.value); a.value = v ? won(v) : ''; sum(); });
+      a.addEventListener('keydown', e => { const mul = { r: 100, t: 1000, y: 10000 }[String(e.key).toLowerCase()]; if (mul) { e.preventDefault(); const v = Number(digits(a.value)) || 0; a.value = v ? won(v * mul) : ''; sum(); } });
+    });
+    const close = () => box.remove();
+    $('[data-close]', box).addEventListener('click', close);
+    $('[data-ok]', box).addEventListener('click', async () => {
+      const list = rows.map(x => ({ x, amount: Number(digits($('[data-a]', x.tr).value)) || 0, memo: $('[data-memo]', x.tr).value.trim() })).filter(y => y.amount && (y.x.who || y.x.name));
+      if (!list.length) { toast('저장할 줄이 없습니다'); return; }
+      if (!confirm(`${list.length}건을 저장합니다. 계속할까요?`)) return;
+      const entries = list.map(({ x, amount, memo }) => {
+        const sp = x.who ? spouseOf(x.who) : null;
+        return { kind: 'in', fy: r.fy, week: Number(r.week) || weekOf(r.date), date: r.date, code: it.code, itemName: it.name,
+          memberId: x.who && x.who.kind === 'm' ? x.who.id : '', donorId: x.who && x.who.kind === 'd' ? x.who.id : '', nameText: x.who ? '' : x.name,
+          householdId: x.who ? x.who.householdId : '', spouseId: sp ? sp.id : '', amount, channel: r.channel, memo };
+      });
+      busy(true);
+      try {
+        await saveMany(st.book, entries);
+        toast(`${entries.length}건을 저장했습니다`);
+        close();
+        if (r.date < r.from) r.from = r.date;
+        if (r.date > r.to) r.to = r.date;
+        r.list = await queryEntries(st.book, r.from, r.to);
+        viewIncome(m);
+      } catch (e) { toast(e.message); } finally { busy(false); }
+    });
+    $('[data-q]', rows[0].tr).focus();
+  }
+
+  /* ---------- 엑셀일괄입력 ---------- */
+  async function openBulk(m) {
+    const r = recState();
+    const box = document.createElement('div');
+    box.className = 'fin-modal';
+    box.innerHTML = `<div class="fin-modal-in">
+      <h3>엑셀일괄입력 <span class="fin-muted">${esc(bookName(st.book))}</span></h3>
+      <div class="fin-hint">엑셀 첫 줄에 칸 제목을 넣어 주세요: <b>날짜 · 코드(또는 항목) · ID · 이름 · 금액 · 입금구분 · 비고</b> (주·회계년도는 날짜로 자동). ID가 있으면 ID로, 없으면 이름으로 교인을 찾습니다.</div>
+      <div class="fin-actions"><input type="file" accept=".xls,.xlsx,.csv" data-file> <button class="fb fb-gray" data-sample>보기 파일 내려받기</button></div>
+      <div data-prev></div>
+      <div class="fin-actions"><button class="fb fb-save" data-ok disabled>저장</button> <button class="fb fb-gray" data-close>닫기</button></div></div>`;
+    document.body.appendChild(box);
+    const close = () => box.remove();
+    $('[data-close]', box).addEventListener('click', close);
+    $('[data-sample]', box).addEventListener('click', () => downloadXls('엑셀일괄입력_보기', ['날짜', '코드', 'ID', '이름', '금액', '입금구분', '비고'].map(t => ({ t })), [[compact(today()), '100020', '', '홍길동', '10000', '오프라인', '']]));
+    let ready = [];
+    $('[data-file]', box).addEventListener('change', async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      busy(true);
+      try {
+        const grids = await O.ui.readGrids(file);
+        const grid = grids.find(g => g.some(row => row.some(c => /금액/.test(String(c))))) || grids[0] || [];
+        const hi = grid.findIndex(row => row.some(c => /금액/.test(String(c))));
+        if (hi < 0) throw new Error('‘금액’ 칸 제목을 찾지 못했습니다.');
+        const H = grid[hi].map(h => norm(h).toLowerCase());
+        const col = (...names) => H.findIndex(h => names.some(n => h === n || h.includes(n)));
+        const c = { date: col('날짜', '일자'), code: col('코드', 'code'), item: col('항목'), id: col('id', '아이디'), name: col('이름', '성명'), amt: col('금액'), ch: col('입금구분', '구분'), memo: col('비고', '메모') };
+        const out = [];
+        for (const row of grid.slice(hi + 1)) {
+          const get = k => c[k] >= 0 ? String(row[c[k]] ?? '').trim() : '';
+          const amount = Number(digits(get('amt')));
+          if (!amount) continue;
+          const date = parseDay(get('date')) || r.date;
+          const fy = fyOf(date);
+          const yr = await loadYear(st.book, fy);
+          let it = itemsOf(yr, 'in').find(x => x.code === get('code') && !x.parent) || itemsOf(yr, 'in').find(x => !x.parent && get('item') && norm(x.name) === norm(get('item').split(' ').pop()));
+          if (!it && !get('code') && !get('item') && r.code) it = itemsOf(yr, 'in').find(x => x.code === r.code && !x.parent);
+          let who = null, nameText = '', note = '';
+          const id = digits(get('id'));
+          if (id && id !== '0') { const l = findPeople(id, { includeGone: true }); if (l.length === 1) who = l[0]; else note = `ID ${id} 없음`; }
+          if (!who && get('name')) {
+            const l = findPeople(get('name'), { includeGone: true }).filter(p => norm(p.name) === norm(get('name')));
+            if (l.length === 1) who = l[0]; else { nameText = get('name'); note = note || (l.length > 1 ? `같은 이름 ${l.length}명 → 이름만` : '교인 아님 → ID 0'); }
+          }
+          const sp = who ? spouseOf(who) : null;
+          out.push({ ok: !!it && !!(who || nameText), note: it ? note : '항목 코드 없음', who, e: { kind: 'in', fy, week: weekOf(date), date, code: it ? it.code : '', itemName: it ? it.name : '',
+            memberId: who && who.kind === 'm' ? who.id : '', donorId: who && who.kind === 'd' ? who.id : '', nameText, householdId: who ? who.householdId : '', spouseId: sp ? sp.id : '',
+            amount, channel: /온라인|계좌|이체/.test(get('ch')) ? '온라인' : '오프라인', memo: get('memo') } });
+        }
+        ready = out.filter(x => x.ok).map(x => x.e);
+        const total = ready.reduce((s, x) => s + x.amount, 0);
+        $('[data-prev]', box).innerHTML = `<div class="fin-count">읽은 줄 ${out.length} · 저장할 줄 <b>${ready.length}</b> (합계 ${won(total)}원)${out.length - ready.length ? ` · <span class="fin-bad">빠지는 줄 ${out.length - ready.length}</span>` : ''}</div>
+          <div class="fin-scroll"><table class="fin-list"><thead><tr><th>날짜</th><th>주</th><th>코드</th><th>항목</th><th>ID</th><th>이름</th><th>금액</th><th>구분</th><th>비고</th><th>확인</th></tr></thead><tbody>
+          ${out.map(x => `<tr class="${x.ok ? '' : 'bad'}"><td>${compact(x.e.date)}</td><td>${x.e.week}</td><td>${esc(x.e.code)}</td><td>${esc(x.e.itemName)}</td><td>${esc(x.who ? x.who.shownId : '0')}</td><td>${esc(x.who ? x.who.name : x.e.nameText)}</td><td class="num">${won(x.e.amount)}</td><td>${esc(x.e.channel)}</td><td class="left">${esc(x.e.memo)}</td><td class="left">${esc(x.ok ? x.note : (x.note || '저장 안 됨'))}</td></tr>`).join('')}</tbody></table></div>`;
+        $('[data-ok]', box).disabled = !ready.length;
+      } catch (x) { $('[data-prev]', box).innerHTML = `<div class="fin-panel fin-err">${esc(x.message)}</div>`; }
+      finally { busy(false); }
+    });
+    $('[data-ok]', box).addEventListener('click', async () => {
+      if (!ready.length || !confirm(`${ready.length}건을 저장합니다. 계속할까요?`)) return;
+      busy(true);
+      try {
+        await saveMany(st.book, ready);
+        toast(`${ready.length}건을 저장했습니다`);
+        const ds = ready.map(x => x.date).sort();
+        if (ds[0] < r.from) r.from = ds[0];
+        if (ds[ds.length - 1] > r.to) r.to = ds[ds.length - 1];
+        r.list = await queryEntries(st.book, r.from, r.to);
+        close(); viewIncome(m);
+      } catch (x) { toast(x.message); } finally { busy(false); }
+    });
+  }
+
+  /* ====================== 6. 수입검색 ====================== */
+  const GROUPS = [['list', '목록'], ['item', '항목별 합계'], ['person', '개인별 합계'], ['week', '주별 합계'], ['month', '월별 합계'], ['channel', '입금구분별 합계']];
+  async function viewSearch(m) {
+    if (!st.srch) { const [from, to] = periodOf('month'); st.srch = { from, to, code: '', q: '', channel: '', memo: '', group: 'list', list: [], searched: false, fy: fyOf(today()) }; }
+    const s = st.srch;
+    m.innerHTML = `${title('수입검색')}<div class="fin-panel">불러오는 중…</div>`;
+    let yr;
+    try { [yr] = await Promise.all([loadYear(st.book, s.fy), loadPeople()]); } catch (e) { m.innerHTML = `${title('수입검색')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    m.innerHTML = `${title('수입검색')}
+      <table class="fin-form">
+        <tr><th>기간</th><td><input class="fi fi-date" data-from value="${compact(s.from)}"> ~ <input class="fi fi-date" data-to value="${compact(s.to)}"> ${periodHtml()}</td>
+          <th>재정종류</th><td><b>${esc(bookName(st.book))}</b></td></tr>
+        <tr><th>수입항목</th><td><select class="fi" data-fy>${fySelect(s.fy)}</select> <select class="fi fi-item" data-code>${itemOptions(yr, 'in', s.code, { leafOnly: false })}</select>
+            <span class="fin-hint">위 항목을 고르면 그 아래 항목까지 함께 찾습니다</span></td>
+          <th>입금구분</th><td><select class="fi" data-ch><option value="">전체</option>${CHANNELS.map(c => `<option ${c === s.channel ? 'selected' : ''}>${c}</option>`).join('')}</select></td></tr>
+        <tr><th>이름·ID</th><td><input class="fi" data-q value="${esc(s.q)}" placeholder="이름 또는 ID (비우면 전체)" style="width:200px"> 비고 <input class="fi" data-memo value="${esc(s.memo)}" style="width:180px"></td>
+          <th>보기</th><td><select class="fi" data-group>${GROUPS.map(([k, l]) => `<option value="${k}" ${k === s.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>
+      </table>
+      <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-gray" data-print>인쇄</button> <b data-count></b></div>
+      <div data-out></div>${footer()}`;
+    const el = x => $(x, m);
+    el('[data-fy]').addEventListener('change', async e => { s.fy = Number(e.target.value); const y = await loadYear(st.book, s.fy); el('[data-code]').innerHTML = itemOptions(y, 'in', s.code, { leafOnly: false }); });
+    let table = { head: [], rows: [] };
+    const draw = () => {
+      const y = st.years[st.book + '/' + s.fy];
+      const codes = s.code ? new Set(codesUnder(y, s.code)) : null;
+      const qs = norm(s.q), qd = digits(s.q);
+      const list = s.list.filter(e => (!codes || codes.has(e.code)) && (!s.channel || e.channel === s.channel) && (!s.memo || String(e.memo || '').includes(s.memo)) &&
+        (!qs || (() => { const w = whoOf(e); return qd && qd === qs ? w.id === qd : norm(w.name).includes(qs); })()));
+      const total = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
+      el('[data-count]').textContent = `검색결과 (${list.length}건, 합계 : ${won(total)})`;
+      const groupBy = (keyFn, labelFn) => {
+        const mp = new Map();
+        list.forEach(e => { const k = keyFn(e); const g = mp.get(k) || { k, n: 0, sum: 0, e }; g.n++; g.sum += Number(e.amount) || 0; mp.set(k, g); });
+        return [...mp.values()].map(g => ({ ...g, label: labelFn(g) }));
+      };
+      if (s.group === 'list') {
+        table = { head: [{ t: 'No.' }, { t: '회계년도' }, { t: '주' }, { t: '날짜' }, { t: 'CODE' }, { t: '항 목' }, { t: 'ID' }, { t: '이 름' }, { t: '금 액', num: true }, { t: '배우자' }, { t: '입금구분' }, { t: '비 고' }],
+          rows: list.map((e, i) => { const w = whoOf(e); return [list.length - i, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || y, e.code) || e.itemName, w.id, w.name, e.amount, spouseName(e), e.channel, e.memo || '']; }) };
+      } else {
+        let gs = [];
+        if (s.group === 'item') gs = groupBy(e => e.code, g => [g.k, itemPath(y, g.k) || g.e.itemName]).sort((a, b) => a.k.localeCompare(b.k));
+        if (s.group === 'person') gs = groupBy(e => e.memberId || (e.donorId ? 'D' + e.donorId : 'T' + e.nameText), g => { const w = whoOf(g.e); return [w.id, w.name]; }).sort((a, b) => b.sum - a.sum);
+        if (s.group === 'week') gs = groupBy(e => e.date.slice(0, 7) + '-' + e.week, g => [g.k.slice(0, 7).replace('-', '년 ') + '월', g.e.week + '주']).sort((a, b) => a.k.localeCompare(b.k));
+        if (s.group === 'month') gs = groupBy(e => e.date.slice(0, 7), g => [g.k.replace('-', '년 ') + '월', '']).sort((a, b) => a.k.localeCompare(b.k));
+        if (s.group === 'channel') gs = groupBy(e => e.channel || '-', g => [g.k, '']);
+        const h2 = { item: ['코드', '항목'], person: ['ID', '이름'], week: ['월', '주'], month: ['월', ''], channel: ['입금구분', ''] }[s.group];
+        table = { head: [{ t: h2[0] }, { t: h2[1] }, { t: '건수', num: true }, { t: '합계', num: true }, { t: '비율' }],
+          rows: gs.map(g => [g.label[0], g.label[1], g.n, g.sum, total ? (g.sum / total * 100).toFixed(1) + '%' : '']) };
+        if (gs.length) table.rows.push(['합 계', '', list.length, total, '100%']);
+      }
+      el('[data-out]').innerHTML = table.rows.length ? `<table class="fin-list"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
+        ${table.rows.map((row, i) => `<tr class="${s.group !== 'list' && i === table.rows.length - 1 ? 'total' : ''}">${row.map((v, j) => `<td class="${table.head[j].num ? 'num' : ''}">${esc(table.head[j].num ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+        : '<div class="fin-panel"><b>검색된 수입기록이 없습니다.</b></div>';
+    };
+    const run = async () => {
+      const a = parseDay(el('[data-from]').value), b = parseDay(el('[data-to]').value);
+      if (!a || !b || a > b) return toast('기간을 확인해 주세요');
+      Object.assign(s, { from: a, to: b, code: el('[data-code]').value, q: el('[data-q]').value.trim(), channel: el('[data-ch]').value, memo: el('[data-memo]').value.trim(), group: el('[data-group]').value });
+      busy(true);
+      try { s.list = await queryEntries(st.book, a, b); s.searched = true; draw(); } catch (e) { toast(e.message); } finally { busy(false); }
+    };
+    el('[data-go2]').addEventListener('click', run);
+    el('[data-q]').addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+    el('[data-group]').addEventListener('change', () => { s.group = el('[data-group]').value; if (s.searched) draw(); });
+    bindPeriod(m, ([a, b]) => { el('[data-from]').value = compact(a); el('[data-to]').value = compact(b); run(); });
+    const fname = () => `수입검색_${bookName(st.book)}_${compact(s.from)}-${compact(s.to)}`;
+    el('[data-xls]').addEventListener('click', () => downloadXls(fname(), table.head, table.rows, `${bookName(st.book)} 수입검색 · 기간 : ${compact(s.from)}~${compact(s.to)}`));
+    el('[data-csv]').addEventListener('click', () => downloadCsv(fname(), table.head, table.rows));
+    el('[data-print]').addEventListener('click', () => window.print());
+    if (s.searched) draw();
+  }
+
+  /* ====================== 1. 결산월설정 ====================== */
+  function viewCloseMonth(m) {
+    const cm = Number(st.settings.closeMonth) || 12;
+    const fy = fyOf(today()), [a, b] = fyRange(fy);
+    m.innerHTML = `${title('결산월설정')}
+      <div class="fin-note">※ 회계연도가 끝나는 달입니다. 12월이면 1월~12월, 11월이면 지난해 12월~올해 11월이 한 회계연도입니다. 해마다 바꾸지 마시고 처음에 한 번만 정해 주세요.</div>
+      <table class="fin-form"><tr><th>결산월</th><td><select class="fi" data-cm ${canManage() ? '' : 'disabled'}>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === cm ? 'selected' : ''}>${i + 1}월</option>`).join('')}</select>
+        <span class="fin-hint">지금 회계연도 ${fy} : ${compact(a)} ~ ${compact(b)}</span></td></tr></table>
+      ${canManage() ? '<div class="fin-actions"><button class="fb fb-blue fb-big" data-save>저장</button></div>' : '<div class="fin-hint">재정부장·담임목사만 바꿀 수 있습니다.</div>'}${footer()}`;
+    $('[data-save]', m)?.addEventListener('click', async () => {
+      const v = Number($('[data-cm]', m).value);
+      if (!confirm(`결산월을 ${v}월로 저장할까요?\n(이미 입력한 기록의 회계연도는 바뀌지 않습니다)`)) return;
+      const { F, db } = await fs();
+      busy(true);
+      try { await F.setDoc(F.doc(db, 'finance', '_settings'), { closeMonth: v, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true }); st.settings.closeMonth = v; st.rec = null; st.srch = null; toast('저장했습니다'); viewCloseMonth(m); }
+      catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); } finally { busy(false); }
+    });
+  }
+
+  /* ====================== 2·3. 수입·지출 항목설정 ====================== */
+  async function viewItems(m, kind) {
+    const label = kind === 'in' ? '수입항목설정' : '지출항목설정';
+    const fy = st.itemsFy || fyOf(today());
+    m.innerHTML = `${title(label)}<div class="fin-panel">불러오는 중…</div>`;
+    let yr;
+    try { yr = await loadYear(st.book, fy); } catch (e) { m.innerHTML = `${title(label)}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    const rows = itemsOf(yr, kind).map(({ code, level, name }) => ({ code, level, name }));
+    const ro = !canManage();
+    m.innerHTML = `${title(label)}
+      <div class="fin-note">※ ${esc(bookName(st.book))} · ${fy} 회계연도. 단계 0 = 큰 항목, 1·2 = 아래 항목(들여쓰기). 아래 항목이 있는 항목은 입력 때 고를 수 없고 결산서에서 합계로 나옵니다.
+        ${yr.copiedFrom ? `<br>올해 항목표가 없어 ${yr.copiedFrom}년 것을 가져왔습니다.` : ''}${ro ? '<br>재정부장·담임목사만 고칠 수 있습니다.' : ''}</div>
+      <table class="fin-form"><tr><th>회계연도</th><td><select class="fi" data-fy>${fySelect(fy)}</select></td></tr></table>
+      <table class="fin-list fin-items"><thead><tr><th>순서</th><th>코드</th><th>단계</th><th>항목명</th><th>보기</th>${ro ? '' : '<th>옮기기</th><th>삭제</th>'}</tr></thead><tbody data-rows></tbody></table>
+      ${ro ? '' : `<div class="fin-actions"><button class="fb fb-gray" data-add>줄 더하기</button> <button class="fb fb-blue fb-big" data-save>저장</button></div>`}${footer()}`;
+    const draw = () => {
+      $('[data-rows]', m).innerHTML = rows.map((it, i) => `<tr data-i="${i}"><td>${i + 1}</td>
+        <td><input class="fi" data-k="code" value="${esc(it.code)}" style="width:90px" ${ro ? 'readonly' : ''}></td>
+        <td><select class="fi" data-k="level" ${ro ? 'disabled' : ''}>${[0, 1, 2, 3].map(l => `<option ${l === Number(it.level) ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+        <td class="left"><input class="fi" data-k="name" value="${esc(it.name)}" style="width:240px" ${ro ? 'readonly' : ''}></td>
+        <td class="left">${'　　'.repeat(Number(it.level) || 0)}${esc(it.name)}</td>
+        ${ro ? '' : `<td><button class="fb fb-gray fb-sm" data-up>▲</button> <button class="fb fb-gray fb-sm" data-down>▼</button></td><td><button class="fin-ico del" data-rm>✖</button></td>`}</tr>`).join('');
+      $$('[data-i]', m).forEach(tr => {
+        const i = Number(tr.dataset.i);
+        $$('[data-k]', tr).forEach(inp => inp.addEventListener('change', () => { rows[i][inp.dataset.k] = inp.dataset.k === 'level' ? Number(inp.value) : inp.value.trim(); draw(); }));
+        $('[data-up]', tr)?.addEventListener('click', () => { if (i > 0) { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); } });
+        $('[data-down]', tr)?.addEventListener('click', () => { if (i < rows.length - 1) { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; draw(); } });
+        $('[data-rm]', tr)?.addEventListener('click', () => { if (confirm(`‘${rows[i].name}’ 항목을 지울까요? (이미 이 코드로 입력한 기록은 그대로 남습니다)`)) { rows.splice(i, 1); draw(); } });
+      });
+    };
+    draw();
+    $('[data-fy]', m).addEventListener('change', e => { st.itemsFy = Number(e.target.value); viewItems(m, kind); });
+    $('[data-add]', m)?.addEventListener('click', () => { const last = rows[rows.length - 1]; rows.push({ code: last ? String(Number(last.code) + 10) : (kind === 'in' ? '100010' : '200010'), level: last ? last.level : 0, name: '새 항목' }); draw(); });
+    $('[data-save]', m)?.addEventListener('click', async () => {
+      const codes = rows.map(x => x.code);
+      if (codes.some(c => !/^\d{3,8}$/.test(c))) return toast('코드는 숫자로 넣어 주세요');
+      if (new Set(codes).size !== codes.length) return toast('같은 코드가 두 번 있습니다');
+      if (rows.some(x => !x.name)) return toast('항목명이 빈 줄이 있습니다');
+      const other = (yr.items || []).filter(it => it.kind !== kind).map(({ code, level, name, kind: k }) => ({ code, level, name, kind: k }));
+      const mine = rows.map(({ code, level, name }) => ({ code, level: Number(level), name, kind }));
+      const items = kind === 'in' ? mine.concat(other) : other.concat(mine);
+      const { F, db } = await fs();
+      busy(true);
+      try {
+        await F.setDoc(F.doc(db, 'finance', st.book, 'years', String(fy)), { items, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true });
+        delete st.years[st.book + '/' + fy];
+        toast('저장했습니다'); viewItems(m, kind);
+      } catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); } finally { busy(false); }
+    });
+  }
+
+  /* ====================== 교인 찾기 (이름 · 기존 ID) ====================== */
   async function viewDir(m) {
     m.innerHTML = `${title('교인 찾기')}
       <div class="fin-note">※ 재정 화면에서는 교인의 <b>이름 · 세대주 · 관계 · ID</b>만 보입니다 (전화·주소 등은 보이지 않습니다). 이름이나 ID(예: 256)로 찾습니다.</div>
@@ -140,13 +938,13 @@
       </tr></table>
       <div data-res><div class="fin-panel">불러오는 중…</div></div>${footer()}`;
     const res = $('[data-res]', m);
-    try { await loadDir(); } catch (e) { res.innerHTML = `<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    try { await loadPeople(); } catch (e) { res.innerHTML = `<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
     const draw = () => {
       const list = st.q ? findPeople(st.q, { includeGone: st.showGone }) : [];
       const total = st.dir.length, act = st.dir.filter(p => p.active !== false).length;
-      res.innerHTML = `<div class="fin-count">전체 ${total}명 (현재 교인 ${act}명) ${st.q ? `| <b>검색결과 ${list.length}명</b>` : ''}</div>
+      res.innerHTML = `<div class="fin-count">전체 ${total}명 (현재 교인 ${act}명)${st.donors.length ? ` · 교인 외 ${st.donors.length}명` : ''} ${st.q ? `| <b>검색결과 ${list.length}명</b>` : ''}</div>
         <table class="fin-list"><thead><tr><th>No.</th><th>ID</th><th>이 름</th><th>신앙세대주</th><th>관계</th><th>상태</th></tr></thead><tbody>
-        ${list.length ? list.map((p, i) => `<tr class="${p.active === false ? 'gone' : ''}"><td>${i + 1}</td><td>${esc(p.legacyId || '')}</td><td>${esc(p.name)}</td><td>${esc(p.headName || '')}</td><td>${esc(p.relation || '')}</td><td>${p.active === false ? '지난 교인' : ''}</td></tr>`).join('')
+        ${list.length ? list.map((p, i) => `<tr class="${p.active ? '' : 'gone'}"><td>${i + 1}</td><td>${esc(p.shownId)}</td><td>${esc(p.name)}</td><td>${esc(p.headName)}</td><td>${esc(p.relation)}</td><td>${p.active ? '' : '지난 교인'}</td></tr>`).join('')
           : `<tr><td colspan="6" class="fin-empty">${st.q ? '찾는 분이 없습니다.' : '이름이나 ID를 넣고 검색을 눌러 주세요.'}</td></tr>`}
         </tbody></table>`;
     };
@@ -154,7 +952,7 @@
     $('[data-search]', m).addEventListener('click', run);
     $('[data-q]', m).addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
     $('[data-gone]', m).addEventListener('change', e => { st.showGone = e.target.checked; draw(); });
-    $('[data-reload]', m).addEventListener('click', async () => { O.ui.busy(true); try { await loadDir(true); draw(); toast('명단을 새로 읽었습니다'); } catch (e) { toast(e.message); } finally { O.ui.busy(false); } });
+    $('[data-reload]', m).addEventListener('click', async () => { busy(true); try { await loadDir(true); await loadDonors(true); draw(); toast('명단을 새로 읽었습니다'); } catch (e) { toast(e.message); } finally { busy(false); } });
     draw();
     $('[data-q]', m).focus();
   }
@@ -197,14 +995,14 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) { toast('구글 이메일과 이름을 정확히 넣어 주세요'); return; }
       const role = $('input[name=frole]:checked', m).value;
       const active = $('[data-active]', m).checked;
-      O.ui.busy(true);
+      busy(true);
       try {
-        await F.setDoc(F.doc(db, 'financeRoles', email), { name, role, active, updatedAt: new Date().toISOString(), updatedBy: FS.email });
+        await F.setDoc(F.doc(db, 'financeRoles', email), { name, role, active, updatedAt: nowIso(), updatedBy: FS.email });
         toast('저장했습니다');
         $('[data-email]', m).value = ''; $('[data-name]', m).value = '';
         await draw();
       } catch (e) { toast(denied(e) ? '저장할 수 없습니다 (financeRoles 보안 규칙 확인)' : e.message); }
-      finally { O.ui.busy(false); }
+      finally { busy(false); }
     });
     draw();
   }
@@ -253,7 +1051,8 @@
   }
 
   window.GyojeokFinance = {
-    start(opts) { O = opts; FS = null; shell(); },
-    refresh() { if (O && $('#finMain')) render(); }
+    start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; shell(); },
+    refresh() { if (O && $('#finMain') && st.view === 'install') render(); },
+    _t: { weekOf, fyOf, parseDay }      // 시험용
   };
 })();

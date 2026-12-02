@@ -81,3 +81,63 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-side, .fin-actions, .fin-note { display: none !important; }
   .fin { display: block; padding: 0; }
 }
+
+/* ---------- 3단계: 수입헌금기록 · 수입검색 · 항목설정 ---------- */
+.fi-date { width: 108px; text-align: center; }
+.fi-yellow { background: #ffffcc; }
+.fi-gray { background: #eeeeee; }
+.fi-item { min-width: 150px; }
+.fi-amt { width: 120px; text-align: right; }
+.fi-amt2 { width: 90px; text-align: right; color: #333; }
+.fin-hint { color: #1a3fb3; font-size: 12.5px; margin-left: 6px; }
+.fin-unit { margin-left: 4px; }
+.fin-rec th { width: 100px; }
+.fin-rec td { white-space: normal; }
+.fin-rec .fin-hint { display: inline; }
+.fin-rec .fin-bookcell { white-space: nowrap; }
+.fin-rec .fin-date-wrap { white-space: nowrap; }
+.fin-bookcell { white-space: nowrap; }
+.fin-booklbl { font-size: 20px; font-weight: 800; }
+.fin-bookname { display: inline-block; font-size: 20px; padding: 2px 12px; background: #f1f1f1; border: 1px solid #ddd; min-width: 110px; margin: 0 8px 0 4px; vertical-align: middle; }
+.fin-keeps { background: #fff; }
+.fin-who { position: relative; }
+.fin-savebar td { padding: 10px 12px; }
+.fin-savecell { width: 50%; }
+.fin-lastcell { font-size: 13px; }
+.fb-save { background: #1b7fd0; color: #fff; font-size: 18px; font-weight: 800; padding: 13px 38px; margin-right: 10px; }
+.fb-save:hover { background: #156bb0; }
+.fb-save:disabled { background: #9bbfdf; cursor: default; }
+.fin-pwrap { position: relative; display: inline-block; }
+.fin-pmenu { position: absolute; z-index: 30; top: 100%; left: 0; background: #fff; border: 1px solid #bbb; box-shadow: 0 4px 12px rgba(0,0,0,.15); display: grid; min-width: 140px; }
+.fin-pmenu[hidden] { display: none; }
+.fin-pmenu button { border: 0; background: #fff; text-align: left; padding: 7px 12px; font: inherit; cursor: pointer; }
+.fin-pmenu button:hover { background: #e8f0fb; }
+.fin-pop { position: absolute; z-index: 40; left: 90px; top: 100%; width: 420px; max-height: 340px; overflow: auto; background: #fff; border: 1px solid #999; box-shadow: 0 6px 18px rgba(0,0,0,.18); white-space: normal; }
+.fin-pop[hidden] { display: none; }
+.fin-pop button[data-i] { display: grid; grid-template-columns: 1fr 80px 1.6fr; gap: 6px; width: 100%; border: 0; border-bottom: 1px solid #eee; background: #fff; padding: 7px 10px; text-align: left; font: inherit; cursor: pointer; }
+.fin-pop button[data-i]:hover { background: #e8f0fb; }
+.fin-pop button.donor b { color: #8a4b00; }
+.fin-pop span { color: #555; font-size: 13px; }
+.fin-pop-empty { padding: 10px; color: #b71c1c; }
+.fin-pop-foot { display: flex; gap: 6px; padding: 8px; background: #f6f6f6; border-top: 1px solid #ddd; }
+.fin-list td.num { text-align: right; }
+.fin-list td.left { text-align: left; }
+.fin-list tr.editing td { background: #fff7d6; }
+.fin-list tr.total td { background: #dfe3ee; font-weight: 700; }
+.fin-list tr.bad td { background: #fff0f0; color: #a11; }
+.fin-entries td { padding: 6px 6px; }
+.fin-ico { border: 0; background: none; cursor: pointer; font-size: 17px; line-height: 1; padding: 2px 6px; }
+.fin-ico.ok { color: #7fa63a; }
+.fin-ico.del { color: #d9534f; }
+.fin-items .fi { padding: 3px 5px; }
+.fin-modal { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.35); display: grid; place-items: start center; padding: 40px 16px; overflow: auto; }
+.fin-modal-in { background: #fff; color: #222; width: min(1000px, 100%); padding: 18px 20px; border: 1px solid #888; font-size: 14px; }
+.fin-modal-in h3 { margin: 0 0 8px; font-size: 19px; }
+.fin-modal-in .fin-muted { font-size: 13px; font-weight: 500; }
+.fin-multi .fi { width: 100%; }
+.fin-scroll { max-height: 50vh; overflow: auto; }
+@media (max-width: 820px) {
+  .fin-rec td { white-space: normal; }
+  .fin-pop { left: 0; width: 92vw; max-width: 420px; }
+  .fin-savecell, .fin-lastcell { white-space: normal; }
+}

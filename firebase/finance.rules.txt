@@ -41,4 +41,5 @@
       match /sums/{fy}     { allow read, write: if isFinance(); }                                    // 달별·항목별 합계
       match /receipts/{no} { allow read, create: if isFinance(); allow update: if isFinanceManager(); allow delete: if false; }
       match /log/{id}      { allow read: if isFinanceManager(); allow create: if isFinance(); allow update, delete: if false; }
+      match /donors/{no}   { allow read, create, update: if isFinance(); allow delete: if false; }       // 교인 외 헌금자 (finance/_settings/donors)
     }

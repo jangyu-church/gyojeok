@@ -2849,7 +2849,8 @@
         me: me || S.me,
         churchName: (S.settings && S.settings.churchName) || CFG.CHURCH_NAME || '',
         fb: window.GyojeokFB,
-        ui: { esc, toast, busy, icon, installCard, bindInstallCard },
+        ui: { esc, toast, busy, icon, installCard, bindInstallCard,
+          readGrids: async file => { await loadXLSX(); const wb = await readWorkbook(file); return wb.grids || wb.SheetNames.map(n => window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '', dateNF: 'yyyy-mm-dd' })); } },
         onBack: me && me.financeOnly ? null : () => { S.finOpen = false; renderShell(); },
         onLogout: () => { S.finOpen = false; logout(); }
       });
