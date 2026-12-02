@@ -1870,6 +1870,12 @@
     if (!S.attend.columnsOk) return '출석 시트의 칸 제목(날짜·성명)을 찾지 못했습니다.';
     return `최근 1년 출석 기록 ${ix.total}건 · 교적과 맞춘 분 ${ix.people}명${ix.miss.size ? ` · 맞추지 못한 이름 ${ix.miss.size}개` : ''}`;
   }
+  function attendWhoHtml() {
+    const ix = attendIndex();
+    if (!ix) return '';
+    const who = [...ix.by.entries()].map(([id, l]) => [mem(id), l]).filter(x => x[0]).sort((x, y) => y[1].length - x[1].length);
+    return who.length ? `<div class="att-who"><div class="muted" style="margin:10px 2px 6px">출석 기록이 있는 분 — 누르면 그분 화면이 열립니다</div>${who.map(([m, l]) => `<button type="button" class="btn soft sm" data-attwho="${esc(m.id)}">${esc(m.name)} <b>${l.length}회</b></button>`).join('')}</div>` : '';
+  }
   function attendHtml(m) {
     const l = attendOf(m);
     if (l === null) {
@@ -2313,7 +2319,7 @@
         <div>교인 앱의 QR 출석 기록(구글 시트)을 읽어, 교인 화면에 <b>최근 출석</b>을 보여 주고 교적 정리에 <b>‘앱 출석 없음’</b>을 띄웁니다. 시트는 읽기만 하고, 기록이 없어도 교적부는 그대로 쓰입니다.</div>
         <div class="field"><label>출석 시트 주소</label><input class="input" data-atturl value="${esc(s.attendSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
         <button class="btn soft block" data-att>${icon('refresh')} 출석 기록 불러오기</button>
-        <div data-attmsg>${S.attend ? `<div class="notice" style="background:var(--primary-2);color:var(--primary)">${esc(attendSummary())}</div>` : ''}</div>
+        <div data-attmsg>${S.attend ? `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${esc(attendSummary())}</div>${attendWhoHtml()}` : ''}</div>
       </div>` : ''}
       <div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('users')} 교인 명단 가져오기</div>
@@ -2420,6 +2426,7 @@
       }
       openMokjangSync();
     });
+    $('[data-attmsg]', v)?.addEventListener('click', e => { const b = e.target.closest('[data-attwho]'); if (b) openMember(b.dataset.attwho); });
     $('[data-att]', v)?.addEventListener('click', async () => {
       const url = $('[data-atturl]', v).value.trim();
       const box = $('[data-attmsg]', v);
@@ -2431,11 +2438,9 @@
       try { await loadAttend(); } catch (e) { box.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
       const ix = attendIndex();
       const miss = [...ix.miss.entries()].sort((a, b) => b[1] - a[1]);
-      const who = [...ix.by.entries()].map(([id, l]) => [mem(id), l]).filter(x => x[0]).sort((x, y) => y[1].length - x[1].length);
       box.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ ${esc(attendSummary())}</div>
-        ${who.length ? `<div class="att-who"><div class="muted" style="margin:10px 2px 6px">출석 기록이 있는 분 — 누르면 그분 화면이 열립니다</div>${who.map(([m, l]) => `<button type="button" class="btn soft sm" data-attwho="${esc(m.id)}">${esc(m.name)} <b>${l.length}회</b></button>`).join('')}</div>` : ''}
+        ${attendWhoHtml()}
         ${miss.length ? `<details class="card-report"><summary>교적과 맞추지 못한 이름 ${miss.length}개 (방문자·이름 다르게 적음·같은 이름 여럿)</summary><div>${miss.map(([n, c]) => `${esc(n)} <span class="muted">${c}회</span>`).join('<br>')}</div></details>` : ''}`;
-      $$('[data-attwho]', box).forEach(b => b.addEventListener('click', () => openMember(b.dataset.attwho)));
       toast('출석 기록을 불러왔습니다');
     });
     $('[data-clean]', v).addEventListener('click', openCleanup);
