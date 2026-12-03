@@ -1,6 +1,6 @@
 # 교인 앱 ↔ 교적부 연동 안내 (교인 앱 쪽 작업자에게)
 
-> 이 문서는 **교인 앱**(`jangyujungang/jjc-app` 저장소의 `gyoin/` 폴더, 주소 `https://jangyujungang.github.io/jjc-app/gyoin/`)에서
+> 이 문서는 **교인 앱**(`jangyu-church/jjc-app` 저장소의 `gyoin/` 폴더, 주소 `https://jangyu-church.github.io/jjc-app/gyoin/`)에서
 > 일하는 Claude Code 에게 넘기는 작업 지시서입니다. 교적부(`jangyujungang/gyojeok`) 쪽 작업은 모두 끝나 있습니다.
 
 ## 1. 하려는 일 (한 줄)
