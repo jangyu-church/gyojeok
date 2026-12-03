@@ -40,7 +40,7 @@
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['guide', '📖 사용 설명서'], ['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '사용자 권한 관리', 'owner'], ['password', '비밀번호 바꾸기', 'idlogin'], ['security', '보안 점검'], ['cache', '기기 저장 자료'], ['theme', '화면 테마'], ['install', '휴대폰 홈 화면에 추가']];
+  const MENU_ADMIN = [['guide', '📖 사용 설명서'], ['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '사용자 권한 관리', 'owner'], ['password', '비밀번호 바꾸기', 'idlogin'], ['security', '보안 점검'], ['theme', '화면 테마'], ['install', '휴대폰 홈 화면에 추가']];
   const STAGE = {};
   const PAY_CHANNELS = ['계좌이체', '현금', '카드', '자동이체'];
   const SIGN_DEFAULT = ['담임목사', '재정부장', '회계', '결제자'];
@@ -210,107 +210,14 @@
   }
   const spouseName = e => e.spouseId ? ((memberById(e.spouseId) || {}).name || '') : '';
 
-  /* ---------- 기기 저장 (서버 읽기 아끼기) ----------
-   * 회계연도 하나를 처음 볼 때만 서버에서 통째로 받아 이 기기(IndexedDB)에 둠.
-   * 그 뒤로는 '바뀐 기록만' 받음: 기록을 저장할 때마다 서버 시계로 syncAt 을 찍고,
-   * 마지막으로 받은 syncAt 보다 뒤의 것만 물어봄. (기록은 지우지 않고 deleted 표시만 하므로 빠짐이 없음)
-   * 로그아웃하면 이 기기 저장분은 지움.
-   */
-  const CACHE_DB = 'gj-fin-cache';
-  let idbP = null;
-  function idb() {
-    if (!idbP) idbP = new Promise(res => {
-      try {
-        const r = indexedDB.open(CACHE_DB, 1);
-        r.onupgradeneeded = () => r.result.createObjectStore('kv');
-        r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null);
-      } catch (e) { res(null); }
-    });
-    return idbP;
-  }
-  const idbDo = async (mode, fn) => { const d = await idb(); if (!d) return undefined; return new Promise(res => { try { const q = fn(d.transaction('kv', mode).objectStore('kv')); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); } catch (e) { res(undefined); } }); };
-  const idbGet = k => idbDo('readonly', o => o.get(k));
-  const idbSet = (k, v) => idbDo('readwrite', o => o.put(v, k));
-  const BC = new Map();                                     // 회계별: { since, years:Set, byFy: Map(fy → Map(id → 기록)) }
-  const ck = (book, x) => `${FS.email}|${book}|${x}`;
-  const msOf = v => !v ? 0 : typeof v === 'number' ? v : v.toMillis ? v.toMillis() : v.seconds ? v.seconds * 1000 + Math.floor((v.nanoseconds || 0) / 1e6) : 0;
-  const plain = d => { const v = { ...d.data(), id: d.id }; v.syncAt = msOf(v.syncAt); return v; };
-  async function bookCache(book) {
-    const key = FS.email + '|' + book;
-    if (!BC.has(key)) {
-      let meta = await idbGet(ck(book, 'meta'));
-      if (meta && meta.cm !== (Number(st.settings.closeMonth) || 12)) meta = null;     // 결산월이 바뀌면 처음부터
-      BC.set(key, { since: (meta && meta.since) || 0, years: new Set((meta && meta.years) || []), byFy: new Map() });
-    }
-    return BC.get(key);
-  }
-  const saveMeta = (book, B) => idbSet(ck(book, 'meta'), { since: B.since, years: [...B.years], cm: Number(st.settings.closeMonth) || 12 });
-  async function fyMap(book, B, fy) {
-    if (!B.byFy.has(fy)) {
-      const arr = await idbGet(ck(book, fy));
-      if (!arr) { B.years.delete(fy); return null; }
-      B.byFy.set(fy, new Map(arr.map(e => [e.id, e])));
-    }
-    return B.byFy.get(fy);
-  }
-  // 바뀐 기록만 받기 (빈 결과도 서버 읽기 1건)
-  async function pullChanges(book, B) {
-    if (!B.years.size) return;
-    const { F, db } = await fs();
-    const snap = await F.getDocs(F.query(F.collection(db, 'finance', book, 'entries'), F.where('syncAt', '>', F.Timestamp.fromMillis(B.since))));
-    if (!snap.docs.length) return;
-    const touched = new Set();
-    for (const d of snap.docs) {
-      const e = plain(d), fy = fyOf(e.date);
-      if (e.syncAt > B.since) B.since = e.syncAt;
-      if (!B.years.has(fy)) continue;                       // 아직 안 받은 해 → 그 해를 처음 볼 때 통째로 받음
-      const mp = await fyMap(book, B, fy);
-      if (mp) { mp.set(e.id, e); touched.add(fy); }
-    }
-    for (const fy of touched) await idbSet(ck(book, fy), [...B.byFy.get(fy).values()]);
-    await saveMeta(book, B);
-  }
-  // from~to 기록 전체 (지운 것 포함). 처음 보는 해만 서버에서 통째로
-  async function fetchRange(book, from, to) {
-    const { F, db } = await fs();
-    const B = await bookCache(book);
-    try {
-      await pullChanges(book, B);
-      const out = [];
-      for (let fy = fyOf(from); fy <= fyOf(to); fy++) {
-        let mp = B.years.has(fy) ? await fyMap(book, B, fy) : null;
-        if (!mp) {
-          const [a, b] = fyRange(fy);
-          const snap = await F.getDocs(F.query(F.collection(db, 'finance', book, 'entries'), F.where('date', '>=', a), F.where('date', '<=', b)));
-          mp = new Map(snap.docs.map(d => { const e = plain(d); return [e.id, e]; }));
-          B.byFy.set(fy, mp); B.years.add(fy);
-          await idbSet(ck(book, fy), [...mp.values()]);
-          await saveMeta(book, B);
-        }
-        for (const e of mp.values()) if (e.date >= from && e.date <= to) out.push(e);
-      }
-      return out;
-    } catch (e) { throw fail(e, '기록을 읽을'); }
-  }
-  // 이 기기에 둔 재정 기록 지우기 (로그아웃·새로 받기)
-  async function clearCache() {
-    BC.clear();
-    const d = await idb(); idbP = null;
-    if (d) d.close();
-    await new Promise(res => { try { const r = indexedDB.deleteDatabase(CACHE_DB); r.onsuccess = r.onerror = r.onblocked = () => res(); } catch (e) { res(); } });
-  }
-  async function cacheInfo() {
-    const out = [];
-    for (const b of st.books) {
-      const B = await bookCache(b.id);
-      for (const fy of [...B.years].sort()) { const mp = await fyMap(b.id, B, fy); if (mp) out.push({ book: b.id, fy, n: mp.size }); }
-    }
-    return out;
-  }
-
   /* ---------- 기록 ---------- */
   async function queryEntries(book, from, to, kind = 'in') {
-    return (await fetchRange(book, from, to)).filter(e => !e.deleted && (e.kind || 'in') === kind)
+    const { F, db } = await fs();
+    const col = F.collection(db, 'finance', book, 'entries');
+    let snap;
+    try { snap = await F.getDocs(F.query(col, F.where('date', '>=', from), F.where('date', '<=', to))); }
+    catch (e) { throw fail(e, '기록을 읽을'); }
+    return snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => !e.deleted && (e.kind || 'in') === kind)
       .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   }
   const strip = e => { const o = {}; ['date', 'fy', 'week', 'code', 'memberId', 'donorId', 'nameText', 'spouseId', 'amount', 'channel', 'memo', 'deleted'].forEach(k => { if (e[k] !== undefined) o[k] = e[k]; }); return o; };
@@ -318,10 +225,10 @@
     const { F, db } = await fs();
     const id = e.id || newId('E');
     const data = { ...e, book, updatedAt: nowIso(), updatedBy: FS.email };
-    delete data.id; delete data.syncAt;
+    delete data.id;
     if (!before) { data.createdAt = data.updatedAt; data.createdBy = FS.email; data.deleted = false; }
     const b = F.writeBatch(db);
-    b.set(F.doc(db, 'finance', book, 'entries', id), { ...data, syncAt: F.serverTimestamp() });
+    b.set(F.doc(db, 'finance', book, 'entries', id), data);
     if (before) b.set(F.doc(db, 'finance', book, 'log', newId('L')), { at: data.updatedAt, by: FS.email, action: data.deleted ? 'delete' : 'update', entryId: id, before: strip(before), after: strip(data) });
     try { await b.commit(); } catch (x) { throw fail(x, '저장'); }
     return { ...data, id };
@@ -333,7 +240,7 @@
       const b = F.writeBatch(db);
       list.slice(i, i + 400).forEach(e => {
         const t = nowIso();
-        b.set(F.doc(db, 'finance', book, 'entries', newId('E')), { ...e, book, createdAt: t, createdBy: FS.email, updatedAt: t, updatedBy: FS.email, deleted: false, syncAt: F.serverTimestamp() });
+        b.set(F.doc(db, 'finance', book, 'entries', newId('E')), { ...e, book, createdAt: t, createdBy: FS.email, updatedAt: t, updatedBy: FS.email, deleted: false });
       });
       try { await b.commit(); } catch (x) { throw fail(x, '저장'); }
     }
@@ -453,11 +360,11 @@
   function render() {
     const m = $('#finMain');
     if (!m) return;
-    if (!st.books.length && !['dir', 'roles', 'password', 'guide', 'theme', 'security', 'cache', 'install', 'donors'].includes(st.view)) {
+    if (!st.books.length && !['dir', 'roles', 'password', 'guide', 'theme', 'security', 'install', 'donors'].includes(st.view)) {
       m.innerHTML = `${title('재정')}<div class="fin-panel">아직 회계가 만들어지지 않았습니다. 재정부장이나 담임목사가 재정 화면을 한 번 열면 기본 회계가 만들어집니다.</div>${footer()}`;
       return;
     }
-    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, password: viewPassword, guide: viewGuide, theme: viewTheme, dir: viewDir, donors: viewDonors, security: viewSecurity, cache: viewCache, install: viewInstall };
+    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, password: viewPassword, guide: viewGuide, theme: viewTheme, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
     if (st.view === 'roles' && isOwner()) return viewRoles(m);
     if (views[st.view]) return views[st.view](m);
     const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
@@ -1014,7 +921,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
    *   총액(수입) = 수입부총계 + 전기이월, 총액(지출) = 지출부총계 + 차기이월 → 두 총액이 같아야 함
    */
   async function queryAll(book, from, to) {
-    return (await fetchRange(book, from, to)).filter(e => !e.deleted);
+    const { F, db } = await fs();
+    let snap;
+    try { snap = await F.getDocs(F.query(F.collection(db, 'finance', book, 'entries'), F.where('date', '>=', from), F.where('date', '<=', to))); }
+    catch (e) { throw fail(e, '기록을 읽을'); }
+    return snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => !e.deleted);
   }
   const pct = (a, b) => { if (!b) return '0%'; const v = Math.round(a / b * 1000) / 10; return (Number.isInteger(v) ? v : v.toFixed(1)) + '%'; };
   // 항목별 합계 → 위 항목은 아래 항목 합 (자기 코드로 직접 들어간 금액도 더함)
@@ -1299,7 +1210,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       busy(true);
       let list;
       try {
-        list = (await fetchRange(book, from, to)).filter(e => !e.deleted).map(e => { const d = { ...e }; delete d.syncAt; return d; });
+        const snap = await F.getDocs(F.query(F.collection(db, 'finance', book, 'entries'), F.where('date', '>=', from), F.where('date', '<=', to)));
+        list = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => !e.deleted);
       } catch (x) { busy(false); toast(denied(x) ? '권한이 없습니다' : x.message); return; }
       busy(false);
       if (!list.length) return toast(`${bookName(book)} ${fy} 회계연도에는 비울 기록이 없습니다`);
@@ -1314,7 +1226,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         for (let i = 0; i < list.length; i += 400) {
           prog.textContent = `비우는 중… ${i.toLocaleString()} / ${list.length.toLocaleString()}`;
           const b = F.writeBatch(db);
-          list.slice(i, i + 400).forEach(e => { const d = { ...e }; delete d.id; b.set(F.doc(db, 'finance', book, 'entries', e.id), { ...d, deleted: true, clearedFor: 'reimport', updatedAt: t, updatedBy: FS.email, syncAt: F.serverTimestamp() }); });
+          list.slice(i, i + 400).forEach(e => { const d = { ...e }; delete d.id; b.set(F.doc(db, 'finance', book, 'entries', e.id), { ...d, deleted: true, clearedFor: 'reimport', updatedAt: t, updatedBy: FS.email }); });
           await b.commit();
         }
         await F.setDoc(F.doc(db, 'finance', book, 'log', newId('L')), { at: t, by: FS.email, action: 'clearYear', fy, from, to, count: list.length, sumIn: sum('in'), sumOut: sum('out') });
@@ -1391,7 +1303,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const ds = entries.map(x => x.date).sort();
       const have = new Set();
       if (ds.length) {
-        (await fetchRange(st.book, ds[0], ds[ds.length - 1])).forEach(v => { if (v.importKey && !v.deleted) have.add(v.importKey); });
+        const { F, db } = await fs();
+        const snap = await F.getDocs(F.query(F.collection(db, 'finance', st.book, 'entries'), F.where('date', '>=', ds[0]), F.where('date', '<=', ds[ds.length - 1])));
+        snap.docs.forEach(d => { const v = d.data(); if (v.importKey && !v.deleted) have.add(v.importKey); });
       }
       const fresh = entries.filter(x => !have.has(x.importKey));
       // 같은 이름 항목(도서비·활동비·퇴직적립금 등): 결산서 항목별 합계로 금액 묶음을 나눠 봄 → 안 되면 줄마다 고르게
@@ -2331,7 +2245,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       if (!confirm(`결산월을 ${v}월로 저장할까요?\n(이미 입력한 기록의 회계연도는 바뀌지 않습니다)`)) return;
       const { F, db } = await fs();
       busy(true);
-      try { await F.setDoc(F.doc(db, 'finance', '_settings'), { closeMonth: v, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true }); st.settings.closeMonth = v; await clearCache(); st.rec = null; st.srch = null; toast('저장했습니다'); viewCloseMonth(m); }
+      try { await F.setDoc(F.doc(db, 'finance', '_settings'), { closeMonth: v, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true }); st.settings.closeMonth = v; st.rec = null; st.srch = null; toast('저장했습니다'); viewCloseMonth(m); }
       catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); } finally { busy(false); }
     });
   }
@@ -2627,7 +2541,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <ul><li><b>왼쪽 위 ‘재정종류’</b>: 일반회계·건축회계·선교회계·장학회계·특별회계 중 지금 다룰 회계를 고릅니다. <b>입력하기 전에 꼭 확인하세요.</b></li>
           <li><b># 주요 메뉴</b>: 수입기록, 수입검색, 지출기록, 결산(기간단위검색), 분개장, 현금출납장, 가족단위검색(기부금 영수증), 결재란</li>
           <li><b># 1년에 1회 설정</b>: 결산월, 수입·지출 항목, 예산 ${badge('재정부장')}</li>
-          <li><b># 관리</b>: 교인 찾기, 사용 설명서, 기기 저장 자료, 화면 테마, 휴대폰 홈 화면에 추가 등</li>
+          <li><b># 관리</b>: 교인 찾기, 사용 설명서, 화면 테마, 휴대폰 홈 화면에 추가 등</li>
           <li><b>휴대폰</b>에서는 메뉴가 접혀 있습니다. 맨 위 <b>☰ 단추</b>(지금 화면 이름이 적힘)를 누르면 메뉴가 펼쳐지고, 메뉴를 고르면 다시 접힙니다. 자세한 내용은 <a href="#" data-gto="g-phone">12. 휴대폰</a>을 보세요.</li></ul>
 
         <h3 id="g-income">3. 헌금(수입) 입력하기 — <small>5.수입(헌금)기록</small></h3>
@@ -2749,8 +2663,6 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           <dt>Q. 휴대폰에서 코드·비고·입금구분이 안 보여요.</dt><dd>한눈에 보이도록 기본 칸만 보여 주기 때문입니다. 표 위 <b>☐ 자세히 보기</b>를 체크하면 모두 나옵니다. 인쇄와 엑셀에는 처음부터 모든 칸이 들어 있습니다.</dd>
           <dt>Q. 휴대폰에서 메뉴가 안 보여요.</dt><dd>맨 위 <b>☰ 단추</b>(지금 화면 이름이 적힌 단추)를 누르면 펼쳐집니다.</dd>
           <dt>Q. 예산에서 ‘감사헌금’ 같은 위 항목에는 왜 금액을 못 넣나요?</dt><dd>위 항목은 아래 항목들의 합계 칸이라 자동으로 더해집니다. 그 안의 맨 아래 항목에 나눠 넣으세요.</dd>
-          <dt>Q. 결산·분개장이 예전보다 빨리 열려요. 다른 분이 넣은 기록도 들어 있나요?</dt><dd>네. 서버 사용량(하루 무료 한도)을 아끼려고, 한 번 본 회계연도 기록은 이 기기에 저장해 두고 화면을 열 때마다 <b>바뀐 기록만</b> 서버에서 받아 합칩니다. 다른 분이 넣거나 고치거나 지운 기록도 곧바로 반영됩니다. 그 회계연도를 이 기기에서 처음 볼 때만 조금 오래 걸립니다.</dd>
-          <dt>Q. 숫자가 다른 기기와 다르게 보여요.</dt><dd>관리 메뉴의 <b>기기 저장 자료</b> → <b>[모두 지우고 새로 받기]</b>를 누르세요. 자료는 서버에 그대로 있고, 다음에 화면을 열 때 서버에서 다시 받습니다. 로그아웃해도 이 기기 저장분은 지워집니다.</dd>
           <dt>Q. 화면이 이상하거나 새 기능이 안 보여요.</dt><dd>새로고침(PC는 Ctrl+Shift+R)을 해 보세요.</dd>
         </dl>
       </div>${footer()}`;
@@ -2798,23 +2710,6 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     });
   }
 
-  async function viewCache(m) {
-    m.innerHTML = `${title('기기 저장 자료')}
-      <div class="fin-note">※ 서버 읽기를 아끼려고, 한 번 본 회계연도의 기록은 <b>이 기기</b>에 저장해 두고 그 뒤로는 <b>바뀐 기록만</b> 서버에서 받습니다.<br>
-        로그아웃하면 이 기기에 저장된 자료는 지워집니다. 결산 숫자가 다른 기기와 다르게 보이면 아래 [모두 지우고 새로 받기]를 눌러 주세요.</div>
-      <div data-list><div class="fin-panel">살펴보는 중…</div></div>
-      <div class="fin-actions"><button class="fb fb-red fb-big" data-reset>모두 지우고 새로 받기</button></div>${footer()}`;
-    const list = await cacheInfo();
-    $('[data-list]', m).innerHTML = list.length
-      ? `<table class="fin-list fin-sec"><thead><tr><th>회계</th><th>회계연도</th><th>저장된 기록</th></tr></thead><tbody>${list.map(x => `<tr><td>${esc(bookName(x.book))}</td><td>${x.fy}</td><td class="num">${x.n.toLocaleString()}건</td></tr>`).join('')}</tbody></table>`
-      : '<div class="fin-panel">아직 이 기기에 저장된 기록이 없습니다.</div>';
-    $('[data-reset]', m).addEventListener('click', async () => {
-      if (!confirm('이 기기에 저장된 재정 기록을 지웁니다.\n다음에 화면을 열 때 서버에서 다시 받습니다. (자료는 서버에 그대로 있습니다)')) return;
-      await clearCache(); st.rec = null; st.srch = null; st.rep = null; st.fam = null; st.exp = null; st.cashS = null; st.jrnS = null;
-      toast('지웠습니다. 다음에 볼 때 새로 받습니다'); viewCache(m);
-    });
-  }
-
   function viewInstall(m) {
     m.innerHTML = `${title('휴대폰 홈 화면에 추가')}<div class="fin-panel fin-install">${O.ui.installCard()}</div>${footer()}`;
     O.ui.bindInstallCard(m, render);
@@ -2823,7 +2718,6 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   window.GyojeokFinance = {
     start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; st.rep = null; st.fam = null; st.exp = null; st.cashS = null; st.jrnS = null; if (opts.view) { st.view = opts.view; ls.set('gj_fin_view', opts.view); } shell(); },
     refresh() { if (O && $('#finMain') && st.view === 'install') render(); },
-    clearCache,
     _t: { weekOf, fyOf, parseDay }      // 시험용
   };
 })();
