@@ -261,10 +261,11 @@
               ${O.onBack ? '<button class="fb fb-blue" data-back>교적으로</button>' : ''}
               <button class="fb fb-blue" data-out>로그아웃</button>
             </div>
-            <div class="fin-btns"><button class="fb fb-gray" data-newtab>새탭에서 열기</button><button class="fb fb-gray" data-go="guide">📖 설명서</button></div>
+            <div class="fin-btns fin-wideonly"><button class="fb fb-gray" data-newtab>새탭에서 열기</button><button class="fb fb-gray" data-go="guide">📖 설명서</button></div>
             <label class="fin-book">재정종류 : <select data-book></select></label>
           </div>
-          <div class="fin-box">
+          <button class="fin-menubtn" data-menutoggle aria-expanded="false"><span class="fin-burger">☰</span> 메뉴<span class="fin-cur" data-curlabel>${esc(menuLabel(st.view))}</span><span class="fin-caret">▾</span></button>
+          <div class="fin-box fin-navbox">
             <div class="fin-h"># 주요 메뉴</div>
             <ul class="fin-menu">${MENU_MAIN.map(item).join('')}</ul>
             <div class="fin-h"># 1년에 1회 설정</div>
@@ -280,6 +281,7 @@
     $('[data-newtab]').addEventListener('click', () => window.open(location.href, '_blank', 'noopener'));
     $('[data-book]').addEventListener('change', e => { st.book = e.target.value; ls.set('gj_fin_book2', st.book); if (st.rec) { st.rec.list = []; st.rec.searched = false; st.rec.code = ''; st.rec.editing = null; } if (st.srch) { st.srch.list = []; st.srch.searched = false; st.srch.code = ''; } render(); });
     $$('[data-go]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); go(a.dataset.go); }));
+    $('[data-menutoggle]').addEventListener('click', () => menuOpen(!$('.fin').classList.contains('menu-open')));
     boot();
   }
   async function boot() {
@@ -295,9 +297,20 @@
   }
   function leave() { document.body.classList.remove('fin-mode'); }
   function back() { leave(); O.onBack(); }
+  function menuLabel(v) {
+    const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
+    return ((all.find(x => x[0] === v) || all[0])[1]).replace(/^📖\s*/, '');
+  }
+  function menuOpen(on) {
+    const f = $('.fin'); if (!f) return;
+    f.classList.toggle('menu-open', on);
+    $('[data-menutoggle]')?.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
   function go(v) {
     st.view = v; ls.set('gj_fin_view', v);
     $$('[data-go]').forEach(a => a.classList.toggle('on', a.dataset.go === v));
+    const cl = $('[data-curlabel]'); if (cl) cl.textContent = menuLabel(v);
+    menuOpen(false);
     render();
     window.scrollTo(0, 0);
   }

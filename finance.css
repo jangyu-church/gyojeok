@@ -68,15 +68,70 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 .fin-foot { text-align: center; color: #666; font-size: 12px; margin-top: 30px; }
 
 /* 휴대폰: 메뉴를 위로, 표는 가로로 밀어 보기 */
+.fin-menubtn { display: none; }
 @media (max-width: 820px) {
   .fin { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 10px 30px; }
   .fin-side { position: static; }
-  .fin-menu { display: flex; flex-wrap: wrap; gap: 4px; }
+  /* 위쪽 사용자 칸을 한 줄로 */
+  .fin-user { grid-template-columns: 1fr auto; align-items: center; text-align: left; gap: 8px 10px; padding: 10px 12px; }
+  .fin-user > div:first-child { font-size: 14px; }
+  .fin-role { display: none; }
+  .fin-user .fin-btns { justify-content: flex-end; }
+  .fin-user .fin-btns .fb { flex: 0 0 auto; padding: 7px 10px; }
+  .fin-wideonly { display: none !important; }
+  .fin-book { grid-column: 1 / -1; margin: 0; }
+  .fin-book select { flex: 1; max-width: 60%; font-size: 16px; padding: 6px 8px; }
+  /* 메뉴: 접어 두고 버튼으로 펼침 */
+  .fin-menubtn { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--fin-line); background: var(--fin-soft2); color: var(--fin-ink);
+    font: inherit; font-size: 15px; font-weight: 700; padding: 11px 14px; cursor: pointer; text-align: left; margin-bottom: 10px; }
+  .fin-cur { flex: 1; text-align: right; font-weight: 600; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fin-caret { transition: transform .15s; }
+  .fin.menu-open .fin-caret { transform: rotate(180deg); }
+  .fin-navbox { display: none; margin-top: -10px; border-top: 0; }
+  .fin.menu-open .fin-navbox { display: block; }
+  .fin-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .fin-menu li { margin: 0; }
-  .fin-menu a { border: 1px solid #ddd; padding: 4px 8px 4px 18px; font-size: 13px; }
-  .fin-main { overflow-x: auto; }
+  .fin-menu a { border: 1px solid #ddd; padding: 9px 8px 9px 20px; font-size: 14px; }
+  .fin-main { overflow-x: hidden; }
   .fin-form th { width: auto; }
-  .fin-form, .fin-list { min-width: 640px; }
+  /* 목록 표는 그 표만 옆으로 밀어 보기 */
+  .fin-list, .fin-rep { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .fin-list th, .fin-list td { white-space: nowrap; }
+  .fin-list td.left { white-space: normal; min-width: 120px; }
+  .fin-report { overflow-x: auto; }
+  .fin-title { font-size: 20px; margin: 2px 0 10px; }
+  .fi { font-size: 16px; padding: 6px 8px; }     /* 아이폰에서 입력할 때 화면이 확대되지 않도록 */
+  .fin-modal { padding: 10px 6px; }
+  .fin-modal-in { padding: 14px 12px; }
+}
+/* 휴대폰 세로: 입력 표를 위아래로 쌓기 (머리칸이 위, 입력칸이 아래) */
+@media (max-width: 640px) {
+  .fin-form, .fin-form tbody, .fin-form tr, .fin-form th, .fin-form td { display: block; width: 100% !important; }
+  .fin-form { border: 1px solid var(--fin-line); border-bottom: 0; }
+  .fin-form th, .fin-form td { border: 0; border-bottom: 1px solid var(--fin-line); }
+  .fin-form th { text-align: left; padding: 6px 10px; font-size: 13px; font-weight: 700; color: #444; }
+  .fin-form td { padding: 8px 10px; }
+  .fin-form td:empty { display: none; }
+  .fin-form .fi { max-width: 100%; }
+  .fin-form input.fi[style*="width"]:not(.fi-date) { width: 100% !important; max-width: 100% !important; }
+  .fin-form select.fi { max-width: 100%; }
+  .fi-item { min-width: 0; width: 100%; margin: 4px 0; }
+  .fi-amt { width: 58%; }
+  .fi-amt2 { width: 38%; }
+  .fin-chk { margin: 4px 12px 4px 0; }
+  .fin-hint { display: block !important; margin: 4px 0 0; }
+  .fin-rec .fin-bookcell { white-space: normal; display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .fin-booklbl, .fin-bookname { font-size: 16px; }
+  .fin-bookname { min-width: 0; margin: 0; }
+  .fin-rec .fin-who { display: flex !important; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .fin-form.fin-rec .fin-who input.fi[data-pid] { width: 28% !important; }
+  .fin-form.fin-rec .fin-who input.fi[data-pname] { width: auto !important; flex: 1; min-width: 0; }
+  .fin-savebar .fin-savecell { display: flex !important; flex-wrap: wrap; gap: 6px; }
+  .fb-save { flex: 1 1 100%; margin: 0; padding: 14px; }
+  .fin-savebar .fb:not(.fb-save) { flex: 1; padding: 10px 8px; }
+  .fin-totals th { background: var(--fin-th); }
+  .fb { padding: 9px 14px; font-size: 14px; }
+  .fb-sm { padding: 6px 10px; font-size: 13px; }
 }
 @media print {
   .fin-side, .fin-actions, .fin-note { display: none !important; }
