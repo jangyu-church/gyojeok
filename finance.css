@@ -160,3 +160,12 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-report .fin-pagebreak { page-break-before: always; break-before: page; }
   .fin-title, .fin-form, .fin-foot { display: none !important; }
 }
+
+/* ---------- 5단계: 가족단위검색(기부금증명서) ---------- */
+.fin-redline { color: #d32f2f; font-size: 16px; font-weight: 600; margin: 0 0 10px; }
+.fin-fam th { width: 110px; }
+.fin-btnrow { padding: 10px !important; }
+.fb-dark { background: #333; color: #fff; } .fb-dark:hover { background: #111; }
+.fb-gray2 { background: #6b6b6b; color: #fff; } .fb-gray2:hover { background: #555; }
+.fin-totals th { width: 130px; }
+.fin-totals td { text-align: right !important; font-weight: 700; min-width: 140px; }
