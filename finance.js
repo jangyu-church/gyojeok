@@ -299,21 +299,29 @@
   function leave() { document.body.classList.remove('fin-mode'); }
   function back() { leave(); O.onBack(); }
   /* 휴대폰: 내역 표는 기본 칸(날짜·항목·이름·금액·수정·삭제)만, [자세히 보기]를 켜면 모두 */
-  const XCOLS = new Set(['No.', '회계년도', '주', 'CODE', '코드', 'ID', '배우자', '입금구분', '지급구분', '비 고', '재정']);
+  const XCOLS = new Set(['No.', '회계년도', '주', 'CODE', '코드', 'ID', '배우자', '입금구분', '지급구분', '비 고', '재정', '구분', '적요']);
+  const NUMCOLS = new Set(['금 액', '금액', '수입', '지출', '잔액']);
+  const ITEMCOLS = new Set(['항 목', '항목', '계정과목']);
+  const topNames = () => { const out = new Set(); Object.values(st.years || {}).forEach(y => ((y && y.items) || []).forEach(it => { if (!it.level) out.add(it.name); })); return out; };
   const showAll = () => ls.get('gj_fin_showall', false) === true;
   function slimTable(t) {
     if (t.dataset.slim) return;
     t.dataset.slim = '1';
-    const xs = [...t.querySelectorAll('thead th')].map(th => XCOLS.has(th.textContent.trim()));
-    t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => { if (xs[i]) c.classList.add('fx'); }));
-    t.querySelectorAll('tbody tr').forEach(tr => {
-      const i = [...t.querySelectorAll('thead th')].findIndex(th => th.textContent.trim() === '날짜');
-      const c = tr.children[i];
-      if (c && /^\d{8}$/.test(c.textContent.trim())) { const d = c.textContent.trim(); c.innerHTML = `<span class="fd-long">${d}</span><span class="fd-short">${Number(d.slice(4, 6))}.${Number(d.slice(6))}</span>`; }
-    });
+    const hs = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    const kind = h => XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
+    const tops = topNames();
+    t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => {
+      if (i >= hs.length) return;
+      const k = kind(hs[i]); c.classList.add(k);
+      if (c.tagName !== 'TD') return;
+      const v = c.textContent.trim();
+      if (k === 'c-date' && /^\d{8}$/.test(v)) c.innerHTML = `<span class="fd-long">${v}</span><span class="fd-short">${Number(v.slice(4, 6))}.${Number(v.slice(6))}</span>`;
+      if (k === 'c-item') { const sp = v.indexOf(' '); if (sp > 0 && tops.has(v.slice(0, sp))) c.innerHTML = `<span class="fd-long">${esc(v)}</span><span class="fd-short">${esc(v.slice(sp + 1))}</span>`; }
+      if (k !== 'c-ico' && v) c.title = v;
+    }));
     const bar = document.createElement('label');
     bar.className = 'fin-slimbar';
-    bar.innerHTML = `<input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(번호·코드·구분·비고 등)</small>`;
+    bar.innerHTML = `<input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(코드·구분·비고 등 모든 칸)</small>`;
     t.before(bar);
   }
   function slimWatch() {
@@ -394,7 +402,8 @@
     btn.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) document.addEventListener('click', () => { menu.hidden = true; }, { once: true }); });
     $$('[data-p]', menu).forEach(b => b.addEventListener('click', () => { menu.hidden = true; onPick(periodOf(b.dataset.p)); }));
   }
-  const periodHtml = () => `<span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button>
+  const segHtml = t => t.split(' · ').map(x => `<span class="fin-nw">${esc(x)}</span>`).join(' · ');
+  const periodHtml = () => `<i class="fin-br"></i><span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button>
     <span class="fin-pmenu" data-pmenu hidden>${PERIODS.map(([k, l]) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</span></span>`;
 
   /* ---------- 공용: 엑셀·CSV 내려받기 ---------- */
@@ -470,8 +479,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <td class="fin-savecell"><button class="fb fb-save" data-save>💾 ${r.editing ? '수정 저장' : '저장'}</button>
           ${r.editing ? '<button class="fb fb-gray" data-cancel>수정 취소</button>' : ''}
           <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-blue" data-bulk>엑셀일괄입력</button></td>
-        <td class="fin-lastcell">최종입력 : <span data-last>${esc(r.last || '-')}</span>
-          <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> | <b data-count></b></td>
+        <td class="fin-lastcell"><span class="fin-lastline">최종입력 : <span data-last>${esc(r.last || '-')}</span></span>
+          <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> <span class="fin-sep">|</span> <b data-count class="fin-cnt"></b></td>
       </tr></table>
       <div data-list></div>${footer()}`;
 
@@ -843,7 +852,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <tr><th>수입항목</th><td><select class="fi" data-fy>${fySelect(s.fy)}</select> <select class="fi fi-item" data-code>${itemOptions(yr, 'in', s.code, { leafOnly: false })}</select>
             <span class="fin-hint">위 항목을 고르면 그 아래 항목까지 함께 찾습니다</span></td>
           <th>입금구분</th><td><select class="fi" data-ch><option value="">전체</option>${CHANNELS.map(c => `<option ${c === s.channel ? 'selected' : ''}>${c}</option>`).join('')}</select></td></tr>
-        <tr><th>이름·ID</th><td><input class="fi" data-q value="${esc(s.q)}" placeholder="이름 또는 ID (비우면 전체)" style="width:200px"> 비고 <input class="fi" data-memo value="${esc(s.memo)}" style="width:180px"></td>
+        <tr><th>이름·ID</th><td><input class="fi" data-q value="${esc(s.q)}" placeholder="이름 또는 ID (비우면 전체)" style="width:200px"> <span class="fin-lbl">비고</span> <input class="fi" data-memo value="${esc(s.memo)}" style="width:180px"></td>
           <th>보기</th><td><select class="fi" data-group>${GROUPS.map(([k, l]) => `<option value="${k}" ${k === s.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>
       </table>
       <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-gray" data-print>인쇄</button> <b data-count></b></div>
@@ -975,9 +984,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const n = v => v === null || v === undefined ? '' : won(v);
     const numTd = v => `<td align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
     const table = (side, rateLabel) => `<table width='100%' border='1' cellpadding='0' cellspacing='0' class="fin-rep">
-      <tr align="center" style="height:20px;"><td class="th" style="width:60px;">코드</td><td class="th" style="width:150px;">분류항목</td><td class="th" style="width:80px;">예산</td><td class="th" style="width:80px;">이전결산누계</td><td class="th" style="width:80px;">기간결산</td><td class="th" style="width:80px;">결산누계</td><td class="th" style="width:60px;">${rateLabel}</td><td class="th" style="width:80px;">차액</td></tr>
+      <tr align="center" style="height:20px;"><td class="th cd" style="width:60px;">코드</td><td class="th" style="width:150px;">분류항목</td><td class="th" style="width:80px;">예산</td><td class="th" style="width:80px;">이전결산누계</td><td class="th" style="width:80px;">기간결산</td><td class="th" style="width:80px;">결산누계</td><td class="th" style="width:60px;">${rateLabel}</td><td class="th" style="width:80px;">차액</td></tr>
       ${side.rows.map(r => `<tr style="height:20px;background-color:${r.special ? BG[0] : BG[Math.min(r.level, 3)]};">
-        <td style="padding-left:5px;text-align:left;">${esc(r.code)}</td>
+        <td class="cd" style="padding-left:5px;text-align:left;">${esc(r.code)}</td>
         <td style="padding-left:5px;text-align:left;white-space:nowrap;">&nbsp;&nbsp;${'　　'.repeat(r.level)}${esc(r.name)}</td>
         ${numTd(r.B)}${numTd(r.P)}${numTd(r.C)}${numTd(r.T)}<td align="right">${esc(r.rate)}</td>${numTd(r.diff)}</tr>`).join('')}
     </table>`;
@@ -992,7 +1001,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     m.innerHTML = `${title('기간단위검색(결산)')}
       <table class="fin-form"><tr><th>회계년도</th><td><select class="fi" data-fy>${fySelect(s.fy)}</select></td>
         <th>기간</th><td><input class="fi fi-date" data-from value="${compact(s.from)}"> ~ <input class="fi fi-date" data-to value="${compact(s.to)}">
-          <span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button><span class="fin-pmenu" data-pmenu hidden>
+          <i class="fin-br"></i><span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button><span class="fin-pmenu" data-pmenu hidden>
           ${[['all', '회계연도 전체'], ['m', '이번 달'], ['lm', '지난 달'], ['q1', '1분기'], ['q2', '2분기'], ['q3', '3분기'], ['q4', '4분기'], ['h1', '상반기'], ['h2', '하반기']].map(([k, l]) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</span></span></td>
         <th>재정종류</th><td><b>${esc(bookName(st.book))}</b></td></tr></table>
       <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-gray" data-print>인쇄</button> <button class="fb fb-green" data-xls>엑셀 저장</button> <b data-msg></b></div>
@@ -1036,7 +1045,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   function printHtml(t, html) {
     const w = window.open('', '_blank');
     if (!w) { toast('팝업이 막혀 있습니다. 화면에서 Ctrl+P 로 인쇄해 주세요.'); window.print(); return; }
-    w.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(t)}</title><style>
+    w.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(t)}</title><style>.fd-short,.fin-slimbar{display:none!important}.fin-lv{padding-left:calc(8px + var(--lv,0)*28px)} 
       body{font-family:'Malgun Gothic',sans-serif;font-size:12px;margin:16px;color:#000;background:#fff}
       table{border-collapse:collapse} .fin-rep td{border:1px solid #888;padding:2px 4px} .fin-rep td.th{background:#eeeeee;text-align:center}
       .fin-sign table{border-collapse:collapse;margin-left:auto} .fin-sign td{border:1px solid #888}
@@ -1474,12 +1483,12 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <td class="fin-savecell"><button class="fb fb-save" data-save ${outItems.length ? '' : 'disabled'}>💾 ${r.editing ? '수정 저장' : '저장'}</button>
           ${r.editing ? '<button class="fb fb-gray" data-cancel>수정 취소</button>' : ''}
           <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-blue" data-bulk>엑셀일괄입력</button></td>
-        <td class="fin-lastcell">최종입력 : <span data-last>${esc(r.last || '-')}</span>
-          <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> | <b data-count></b></td>
+        <td class="fin-lastcell"><span class="fin-lastline">최종입력 : <span data-last>${esc(r.last || '-')}</span></span>
+          <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> <span class="fin-sep">|</span> <b data-count class="fin-cnt"></b></td>
       </tr></table>
       <table class="fin-form"><tr><th>목록 거르기</th><td><select class="fi fi-item" data-fcode>${itemOptions(yr, 'out', r.fcode, { leafOnly: false })}</select>
-        지급처·비고 <input class="fi" data-fq value="${esc(r.fq)}" style="width:160px">
-        보기 <select class="fi" data-group>${[['list', '목록'], ['item', '항목별 합계'], ['month', '월별 합계'], ['payee', '지급처별 합계']].map(([k, l]) => `<option value="${k}" ${k === r.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr></table>
+        <span class="fin-lbl">지급처·비고</span> <input class="fi" data-fq value="${esc(r.fq)}" style="width:160px">
+        <span class="fin-lbl">보기</span> <select class="fi" data-group>${[['list', '목록'], ['item', '항목별 합계'], ['month', '월별 합계'], ['payee', '지급처별 합계']].map(([k, l]) => `<option value="${k}" ${k === r.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr></table>
       <div data-list></div>${footer()}`;
 
     const el = x => $(x, m);
@@ -1704,12 +1713,12 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           const head = [{ t: 'No.' }, { t: '날짜' }, { t: '구분' }, { t: '코드' }, { t: '계정과목' }, { t: '적요' }, { t: '수입', num: true }, { t: '지출', num: true }];
           const rows = list.map((e, i) => [i + 1, compact(e.date), (e.kind || 'in') === 'in' ? '수입' : '지출', e.code, itemPath(yrOf(e), e.code) || e.itemName, desc(e), (e.kind || 'in') === 'in' ? e.amount : '', (e.kind || 'in') === 'out' ? e.amount : '']);
           const tIn = list.reduce((t, e) => t + ((e.kind || 'in') === 'in' ? Number(e.amount) || 0 : 0), 0), tOut = list.reduce((t, e) => t + ((e.kind || 'in') === 'out' ? Number(e.amount) || 0 : 0), 0);
-          rows.push(['', '', '', '', '', '합 계', tIn, tOut]);
+          rows.push(['', '', '', '', '합 계', '', tIn, tOut]);
           table = { head, rows };
-          el('[data-count]').textContent = `${list.length}건 · 수입 ${won(tIn)} · 지출 ${won(tOut)}`;
+          el('[data-count]').innerHTML = segHtml(`${list.length}건 · 수입 ${won(tIn)} · 지출 ${won(tOut)}`);
         } else {
           const head = [{ t: '날짜' }, { t: '구분' }, { t: '코드' }, { t: '계정과목' }, { t: '적요' }, { t: '수입', num: true }, { t: '지출', num: true }, { t: '잔액', num: true }];
-          const rows = [['', '', '', '', '전기이월 (기간 시작 때 남은 돈)', '', '', open]];
+          const rows = [['', '', '', '전기이월', '기간 시작 때 남은 돈', '', '', open]];
           let bal = open;
           if (s.view === 'day') {
             const days = [...new Set(inP.map(e => e.date))];
@@ -1717,18 +1726,18 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           } else {
             inP.forEach(e => { const isIn = (e.kind || 'in') === 'in'; bal += isIn ? Number(e.amount) || 0 : -(Number(e.amount) || 0); rows.push([compact(e.date), isIn ? '수입' : '지출', e.code, itemPath(yrOf(e), e.code) || e.itemName, desc(e), isIn ? e.amount : '', isIn ? '' : e.amount, bal]); });
           }
-          rows.push(['', '', '', '', '합계 · 차기이월 (기간 끝 남은 돈)', inS, outS, bal]);
+          rows.push(['', '', '', '합계 · 차기이월', '기간 끝 남은 돈', inS, outS, bal]);
           table = { head, rows };
-          el('[data-count]').textContent = `${inP.length}건 · 전기이월 ${won(open)} · 수입 ${won(inS)} · 지출 ${won(outS)} · 잔액 ${won(bal)}`;
+          el('[data-count]').innerHTML = segHtml(`${inP.length}건 · 전기이월 ${won(open)} · 수입 ${won(inS)} · 지출 ${won(outS)} · 잔액 ${won(bal)}`);
         }
         el('[data-out]').innerHTML = `<p>회계년도 : ${s.fy}년, 기간 : ${compact(a)}~${compact(b)} · ${esc(bookName(st.book))} ${label.replace('검색', '')}</p>
-          <table class="fin-list fin-ledger"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
-          ${table.rows.map((row, i) => `<tr class="${i === table.rows.length - 1 || (mode === 'cash' && i === 0) ? 'total' : ''}">${row.map((v, j) => `<td class="${table.head[j].num ? 'num' : j === 4 || j === 5 ? 'left' : ''}">${esc(table.head[j].num && v !== '' ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+          <table class="fin-list fin-ledger fin-entries"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
+          ${table.rows.map((row, i) => `<tr class="${i === table.rows.length - 1 || (mode === 'cash' && i === 0) ? 'total' : ''}">${row.map((v, j) => `<td class="${table.head[j].num ? 'num' : ['계정과목', '적요'].includes(table.head[j].t) ? 'left' : ''}">${esc(table.head[j].num && v !== '' ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
       } catch (e) { toast(e.message); } finally { busy(false); }
     };
     el('[data-go2]').addEventListener('click', run);
     const fname = () => `${label}_${bookName(st.book)}_${compact(s.from)}-${compact(s.to)}`;
-    el('[data-print]').addEventListener('click', () => { if (!table) return toast('먼저 [검색]을 눌러 주세요'); printHtml(label, el('[data-out]').innerHTML.replace('fin-list fin-ledger', 'fin-rep')); });
+    el('[data-print]').addEventListener('click', () => { if (!table) return toast('먼저 [검색]을 눌러 주세요'); printHtml(label, table ? `${el('[data-out] p')?.outerHTML || ''}<table class="fin-rep"><tr>${table.head.map(h => `<td class="th">${h.t}</td>`).join('')}</tr>${table.rows.map(row => `<tr>${row.map((v, j) => `<td${table.head[j].num ? ' align="right"' : ''}>${esc(table.head[j].num && v !== '' ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</table>` : ''); });
     el('[data-xls]').addEventListener('click', () => { if (!table) return toast('먼저 [검색]을 눌러 주세요'); downloadXls(fname(), table.head, table.rows, `${bookName(st.book)} ${label} · 기간 : ${compact(s.from)}~${compact(s.to)}`); });
     el('[data-csv]').addEventListener('click', () => { if (!table) return toast('먼저 [검색]을 눌러 주세요'); downloadCsv(fname(), table.head, table.rows); });
   }
@@ -1777,8 +1786,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <tr><th>재정선택구분</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fbooks" value="all" ${f.allBooks ? 'checked' : ''}>모든재정</label> <label class="fin-chk"><input type="radio" name="fbooks" value="one" ${f.allBooks ? '' : 'checked'}>선택재정만 (${esc(bookName(st.book))})</label></td>
           <th>기부금납입증명서 :</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fkind" value="family" ${f.kind === 'family' ? 'checked' : ''}>가족포함</label> <label class="fin-chk"><input type="radio" name="fkind" value="self" ${f.kind === 'self' ? 'checked' : ''}>개인</label> <label class="fin-chk"><input type="radio" name="fkind" value="spouse" ${f.kind === 'spouse' ? 'checked' : ''}>배우자포함</label></td></tr>
         <tr><th>인쇄조건</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fprint" value="normal" ${f.print === 'normal' ? 'checked' : ''}>일반</label> <label class="fin-chk"><input type="radio" name="fprint" value="monthly" ${f.print === 'monthly' ? 'checked' : ''}>년간월별</label></td>
-          <td colspan="3"><select class="fi" data-sort><option value="date" ${f.sort === 'date' ? 'selected' : ''}>날짜순</option><option value="item" ${f.sort === 'item' ? 'selected' : ''}>항목순</option></select>
-            기부금 발급내역 정렬 <select class="fi" data-rsort><option value="no" ${f.rsort === 'no' ? 'selected' : ''}>발급번호</option><option value="name" ${f.rsort === 'name' ? 'selected' : ''}>이름</option><option value="date" ${f.rsort === 'date' ? 'selected' : ''}>발급일</option></select>
+          <td colspan="3"><span class="fin-lbl">헌금 내역 정렬</span><select class="fi" data-sort><option value="date" ${f.sort === 'date' ? 'selected' : ''}>날짜순</option><option value="item" ${f.sort === 'item' ? 'selected' : ''}>항목순</option></select>
+            <span class="fin-lbl">기부금 발급내역 정렬</span> <select class="fi" data-rsort><option value="no" ${f.rsort === 'no' ? 'selected' : ''}>발급번호</option><option value="name" ${f.rsort === 'name' ? 'selected' : ''}>이름</option><option value="date" ${f.rsort === 'date' ? 'selected' : ''}>발급일</option></select>
             <button class="fb fb-gray" data-rsortgo>정렬</button> <label class="fin-chk">폐기제외 <input type="checkbox" data-hidevoid ${f.hideVoid ? 'checked' : ''}></label></td></tr>
         <tr><td colspan="6" class="fin-btnrow"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-blue" data-noid>무ID검색</button> <button class="fb fb-dark" data-print>인쇄</button>
           <button class="fb fb-gray2" data-head>세대주맞추기</button> <button class="fb fb-dark" data-cert>기부금납입증명서 인쇄</button></td></tr>
@@ -2081,10 +2090,10 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       ['in', 'out'].forEach(kind => {
         const items = itemsOf(yr, kind), b = budgetOf({ budget: bud }, items);
         const total = items.filter(it => it.level === 0).reduce((s2, it) => s2 + (b[it.code] || 0), 0);
-        $(kind === 'in' ? '[data-in]' : '[data-out]', m).innerHTML = `<table class="fin-list fin-items"><thead><tr><th>코드</th><th>${kind === 'in' ? '수입' : '지출'} 항목</th><th>예산</th></tr></thead><tbody>
-          ${items.map(it => `<tr style="background:${BG[Math.min(it.level, 3)]}"><td>${esc(it.code)}</td><td class="left">${'　　'.repeat(it.level)}${esc(it.name)}</td>
+        $(kind === 'in' ? '[data-in]' : '[data-out]', m).innerHTML = `<table class="fin-list fin-items"><thead><tr><th class="cd">코드</th><th>${kind === 'in' ? '수입' : '지출'} 항목</th><th>예산</th></tr></thead><tbody>
+          ${items.map(it => `<tr style="background:${BG[Math.min(it.level, 3)]}"><td class="cd">${esc(it.code)}</td><td class="left fin-lv" style="--lv:${it.level}">${esc(it.name)}</td>
             <td class="num">${it.parent ? `<b>${won(b[it.code])}</b>` : `<input class="fi fi-amt" data-b="${esc(it.code)}" value="${bud[it.code] ? won(bud[it.code]) : ''}" ${ro ? 'readonly' : ''}>`}</td></tr>`).join('')}
-          <tr class="total"><td></td><td class="left">${kind === 'in' ? '수입부총계' : '지출부총계'}</td><td class="num">${won(total)}</td></tr></tbody></table>`;
+          <tr class="total"><td class="cd"></td><td class="left">${kind === 'in' ? '수입부총계' : '지출부총계'}</td><td class="num">${won(total)}</td></tr></tbody></table>`;
       });
       $$('[data-b]', m).forEach(inp => inp.addEventListener('change', () => { const v = Number(digits(inp.value)) || 0; if (v) bud[inp.dataset.b] = v; else delete bud[inp.dataset.b]; setTimeout(redraw, 0); }));
       $$('[data-b]', m).forEach(inp => inp.addEventListener('input', () => { const v = digits(inp.value); inp.value = v ? won(v) : ''; }));
