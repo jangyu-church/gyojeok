@@ -522,6 +522,23 @@
     }));
   }
 
+  function todayItems() {
+    const t = today();
+    const vs = myVisits().filter(x => x.date === t && x.status !== '취소').map(x => ({ k: 'v', at: x.time || '99:99', x }));
+    const cs = chOn() ? churchOn(t).map(e => ({ k: 'c', at: e.allDay ? '00:00' : e.start.slice(11, 16), e })) : [];
+    return vs.concat(cs).sort((a, b) => a.at.localeCompare(b.at) || (a.k === 'c' ? -1 : 1));
+  }
+  function todayListHtml() {
+    const items = todayItems();
+    if (items.length) return items.map(it => it.k === 'v' ? visitCard(it.x) : churchCard(it.e)).join('');
+    const t = today();
+    const week = myVisits().filter(x => x.date > t && x.status === '예정' && (new Date(x.date + 'T00:00:00') - new Date(t + 'T00:00:00')) / 86400000 <= 7).length;
+    return `<div class="card empty slim"><b>오늘은 일정이 없습니다</b>${week ? `이번 주 예정 심방 ${week}건` : ''}</div>`;
+  }
+  const churchCard = e => `<div class="card vcard ch-card"><div class="vtop">
+      <div class="vtime">${esc(e.allDay ? '종일' : e.start.slice(11, 16))}</div>
+      <div class="vmain"><div class="vtitle">${esc(e.title || '(제목 없음)')}</div>${e.location ? `<div class="vsub">${esc(e.location)}</div>` : ''}</div>
+      <span class="badge ch-badge">교회</span></div></div>`;
   function viewHome(v) {
     const t = today();
     const now = new Date();
@@ -537,7 +554,7 @@
         <div class="th-date">${now.getMonth() + 1}월 ${now.getDate()}일</div>
         <div class="th-dow">${DOW[now.getDay()]}요일</div>
         <div class="th-stats">
-          <button data-go="today"><b>${todays.length}</b><span>오늘 심방</span></button>
+          <button data-go="today"><b data-todayn>${todayItems().length}</b><span>오늘 일정</span></button>
           <button data-go="todo"><b>${openTodos}</b><span>할 일</span></button>
           <button data-go="bday"><b>${bdays.length}</b><span>이번 주 생일</span></button>
         </div>
@@ -546,12 +563,9 @@
       <ul class="mlist" id="hres"></ul>
       <div id="homeBody">
 
-      <h2 class="sec" id="sec-today">${icon('cal')} 오늘 심방<span class="grow"></span>
+      <h2 class="sec" id="sec-today">${icon('cal')} 오늘 일정<span class="grow"></span>
         <button class="btn primary sm" data-newvisit>${icon('plus')} 심방 잡기</button></h2>
-      <div class="vlist">
-        ${todays.length ? todays.map(visitCard).join('') : `<div class="card empty slim"><b>오늘 잡힌 심방이 없습니다</b>${week.length ? `이번 주 예정 ${week.length}건` : ''}</div>`}
-      </div>
-      ${churchBlock(t, '오늘 교회 일정')}
+      <div class="vlist" id="todayList">${todayListHtml()}</div>
 
       <h2 class="sec" id="sec-todo">${icon('edit')} 메모장<span class="grow"></span>
         ${S.notes.length > 3 ? `<button class="btn soft sm" data-allnotes>${icon('search')} 메모 찾기</button>` : ''}</h2>
@@ -1464,7 +1478,12 @@
   }
   // 바뀐 곳만 다시 그림. 입력 중이거나 창이 열려 있으면 건드리지 않음 (다음에 그릴 때 반영)
   function chPaint(errOnly) {
-    if (S.view === 'home' || (S.view === 'visits' && errOnly)) { $$('[data-chbox]').forEach(b => { const n = document.createElement('div'); n.innerHTML = churchBlock(b.dataset.chbox, b.dataset.chlabel); b.replaceWith(n.firstElementChild); }); return; }
+    if (S.view === 'home') {
+      const box = $('#todayList'); if (box) { box.innerHTML = todayListHtml(); bindVisitCards(box); }
+      const n = $('[data-todayn]'); if (n) n.textContent = todayItems().length;
+      return;
+    }
+    if (S.view === 'visits' && errOnly) { $$('[data-chbox]').forEach(b => { const n = document.createElement('div'); n.innerHTML = churchBlock(b.dataset.chbox, b.dataset.chlabel); b.replaceWith(n.firstElementChild); }); return; }
     if (errOnly || S.view !== 'visits' || stack.length) return;
     const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
     const y = window.scrollY; renderView(); window.scrollTo(0, y);

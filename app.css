@@ -660,3 +660,10 @@ body { background: var(--bg); color: var(--ink); }
 .cal-day .dot.ch { background: #b08d57; }
 :root[data-theme="dark"] .ch-head, :root[data-theme="dark"] .ch-time { color: #d9b77a; }
 :root[data-theme="dark"] .ch-box { border-left-color: #d9b77a; }
+.ch-card { padding: 14px 16px; }
+.ch-card .vtop { cursor: default; }
+.ch-card .vtime { color: #8a6d3b; }
+.ch-card .vtime:only-child, .ch-card .vtime { font-variant-numeric: tabular-nums; }
+.ch-badge { background: #f3ead9; color: #8a6d3b; }
+:root[data-theme="dark"] .ch-card .vtime { color: #d9b77a; }
+:root[data-theme="dark"] .ch-badge { background: #3a3122; color: #e2c48c; }
