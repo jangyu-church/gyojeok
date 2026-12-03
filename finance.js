@@ -879,7 +879,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           rows: gs.map(g => [g.label[0], g.label[1], g.n, g.sum, total ? (g.sum / total * 100).toFixed(1) + '%' : '']) };
         if (gs.length) table.rows.push(['합 계', '', list.length, total, '100%']);
       }
-      el('[data-out]').innerHTML = table.rows.length ? `<table class="fin-list"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
+      el('[data-out]').innerHTML = table.rows.length ? `<table class="fin-list${s.group === 'list' ? ' fin-entries' : ''}"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
         ${table.rows.map((row, i) => `<tr class="${s.group !== 'list' && i === table.rows.length - 1 ? 'total' : ''}">${row.map((v, j) => `<td class="${table.head[j].num ? 'num' : ''}">${esc(table.head[j].num ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
         : '<div class="fin-panel"><b>검색된 수입기록이 없습니다.</b></div>';
     };
