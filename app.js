@@ -3019,7 +3019,7 @@
     if (FIRE) {
       try {
         const u = await window.GyojeokFB.ready();
-        if (u) load(); else showLogin();
+        if (u) load(); else showLogin(window.GyojeokFB.loginError ? window.GyojeokFB.loginError() : '');
       } catch (e) { showLogin('파이어베이스에 연결하지 못했습니다: ' + e.message); }
       return;
     }

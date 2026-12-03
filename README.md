@@ -123,7 +123,8 @@ Apps Script 왼쪽 **⚙ 프로젝트 설정 → 스크립트 속성 → 속성 
 
 **처음 시작**
 1. 파이어베이스 콘솔 → Authentication → 로그인 방법에서 **Google** 사용 설정
-2. Authentication → 설정 → **승인된 도메인**에 `jangyu-church.github.io` 추가 (`localhost`는 기본 포함)
+2. Authentication → 설정 → **승인된 도메인**에 `jangyujungang.github.io` 추가 (`localhost`는 기본 포함)
+   - API 키에 **웹사이트 제한**을 걸었다면(구글 클라우드 콘솔 → API 및 서비스 → 사용자 인증 정보 → 브라우저 키), 앱 주소 `https://jangyujungang.github.io/*` 와 함께 **로그인 중계 주소 `https://pastoral-compass-plan.firebaseapp.com/*`도 꼭 넣습니다.** 빠지면 휴대폰 등에서 구글 로그인 창에 *The requested action is invalid* 가 뜨고 로그인되지 않습니다.
 3. 보안 규칙의 이메일 목록에 쓸 사람의 구글 이메일을 넣기 (규칙 배포는 콘솔에서 직접)
 4. 앱에서 구글로 로그인 → 처음 들어온 허락된 계정이 **관리자**로 등록됩니다
 5. **설정 → 구글 시트에서 옮겨오기**로 예전 교적을 한 번 옮기기 (여러 번 해도 겹치지 않고, 넣어 둔 사진은 지워지지 않음)

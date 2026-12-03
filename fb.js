@@ -27,7 +27,7 @@
   const ROOT = ['members', '_gyojeok'];
   const SUB = { households: 'households', visits: 'visits', notes: 'notes', staff: 'staff' };
   const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
-  let F = null, app, auth, db, me = null, sheetsToken = null, sheetsTokenAt = 0;
+  let F = null, app, auth, db, me = null, sheetsToken = null, sheetsTokenAt = 0, redirectError = '';
 
   async function load() {
     if (F) return F;
@@ -61,13 +61,18 @@
     if (c.includes('unavailable')) return new Error('인터넷 연결을 확인해 주세요.');
     if (c.includes('unauthorized-domain')) return new Error('이 주소는 파이어베이스 로그인 허용 도메인에 없습니다. (Authentication → 설정 → 승인된 도메인)');
     if (c.includes('popup-closed') || c.includes('cancelled-popup')) return new Error('로그인 창이 닫혔습니다. 다시 눌러 주세요.');
+    if (c.includes('popup-blocked')) return new Error('브라우저가 로그인 창을 막았습니다. 팝업을 허용한 뒤 다시 눌러 주세요.');
+    // API 키의 웹사이트 제한에 로그인 중계 페이지(…firebaseapp.com)가 빠져 있으면 생기는 오류
+    if (c.includes('requests-from-referer') || c.includes('api-key-not-valid') || c.includes('invalid-api-key') || /referer|requested action is invalid/i.test(e && e.message || ''))
+      return new Error('구글 로그인 설정 문제입니다. 구글 클라우드 콘솔 → API 및 서비스 → 사용자 인증 정보 → 브라우저 키(API 키)의 웹사이트 제한에 https://' + (CFG.FIREBASE.authDomain || '프로젝트.firebaseapp.com') + '/* 를 추가해 주세요.');
     return e instanceof Error ? e : new Error(String(e));
   }
 
   /* ---------- 로그인 ---------- */
   async function ready() {
     await load();
-    try { await F.getRedirectResult(auth); } catch (e) { /* 무시 */ }
+    // 휴대폰에서 다른 방식(리디렉트)으로 로그인한 뒤 돌아왔을 때 생긴 오류는 로그인 화면에 보여 줌
+    try { await F.getRedirectResult(auth); redirectError = ''; } catch (e) { redirectError = friendly(e).message; }
     await new Promise(res => { const off = F.onAuthStateChanged(auth, () => { off(); res(); }); });
     return auth.currentUser;
   }
@@ -592,7 +597,7 @@
     }
   }
 
-  window.GyojeokFB = { ready, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
+  window.GyojeokFB = { ready, loginError: () => redirectError, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
     hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email,
     fs: async () => { await load(); return { F, db, email: mail() }; } };   // 재정 화면(finance.js)이 쓰는 통로
 })();
