@@ -3134,6 +3134,8 @@
 
   function logout(silent) {
     S.view = 'home';
+    // 이 기기에 저장해 둔 재정 기록 지우기 (공용 컴퓨터 대비)
+    try { if (window.GyojeokFinance && window.GyojeokFinance.clearCache) window.GyojeokFinance.clearCache(); else indexedDB.deleteDatabase('gj-fin-cache'); } catch (e) { /* 무시 */ }
     if (FIRE) window.GyojeokFB.signOut().catch(() => {});
     else if (!silent && S.token) API.call('logout').catch(() => {});
     S.token = null;
