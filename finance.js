@@ -2095,8 +2095,14 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <table class="fin-form"><tr><th>회계연도</th><td><select class="fi" data-fy>${fySelect(fy)}</select></td>
         <th>전기이월</th><td><input class="fi fi-amt" data-carry value="${won(carry)}" ${ro ? 'readonly' : ''}> 원
           ${ro ? '' : '<button class="fb fb-gray fb-sm" data-calc>지난해 결산으로 계산</button>'}</td></tr></table>
-      <div class="fin-budget-grid"><div data-in></div><div data-out></div></div>
-      ${ro ? '' : '<div class="fin-actions"><button class="fb fb-blue fb-big" data-save>저장</button> <b data-tot></b></div>'}${footer()}`;
+      <div class="fin-budtabs"><button data-bt="in"><small>수입 예산</small><b data-bti></b></button><button data-bt="out"><small>지출 예산</small><b data-bto></b></button></div>
+      <div class="fin-budline" data-budline></div>
+      <div class="fin-budget-grid" data-bgrid><div data-in></div><div data-out></div></div>
+      ${ro ? '' : '<div class="fin-actions fin-budsave"><button class="fb fb-blue fb-big" data-save>저장</button> <b data-tot></b></div>'}${footer()}`;
+    // 휴대폰: 수입·지출 예산을 탭으로 나눠 보기
+    const tab = k => { st.budTab = k; $('[data-bgrid]', m).dataset.tab = k; $$('[data-bt]', m).forEach(b => b.classList.toggle('on', b.dataset.bt === k)); };
+    $$('[data-bt]', m).forEach(b => b.addEventListener('click', () => tab(b.dataset.bt)));
+    tab(st.budTab || 'in');
     const draw = () => {
       ['in', 'out'].forEach(kind => {
         const items = itemsOf(yr, kind), b = budgetOf({ budget: bud }, items);
@@ -2112,12 +2118,15 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const tout = itemsOf(yr, 'out').filter(it => it.level === 0).reduce((s2, it) => s2 + (budgetOf({ budget: bud }, itemsOf(yr, 'out'))[it.code] || 0), 0);
       const tot = $('[data-tot]', m);
       if (tot) tot.innerHTML = `수입 예산 ${won(tin)} · 지출 예산 ${won(tout)} ${tin === tout ? '' : `<span class="fin-bad">(차이 ${won(tin - tout)})</span>`}`;
+      $('[data-bti]', m).textContent = won(tin); $('[data-bto]', m).textContent = won(tout);
+      $('[data-budline]', m).innerHTML = `<span>전기이월 <b>${won(carry)}</b></span>${tin === tout ? '<span class="fin-ok">수입·지출 예산이 맞습니다</span>' : `<span class="fin-bad">수입−지출 ${tin > tout ? '+' : '−'}${won(Math.abs(tin - tout))}</span>`}`;
     };
     // 다시 그린 뒤에도 입력하던 칸에 그대로 있도록
     const redraw = () => { const a = document.activeElement; const f = a && a.dataset ? a.dataset.b : null; draw(); if (f) { const x = $('[data-b="' + f + '"]', m); if (x) x.focus(); } };
     draw();
     $('[data-fy]', m).addEventListener('change', e => { st.budgetFy = Number(e.target.value); viewBudget(m); });
     $('[data-carry]', m).addEventListener('input', e => { const v = digits(e.target.value); e.target.value = v ? won(v) : ''; carry = Number(v) || 0; });
+    $('[data-carry]', m).addEventListener('change', () => draw());
     $('[data-calc]', m)?.addEventListener('click', async () => {
       busy(true);
       try {
