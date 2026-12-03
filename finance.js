@@ -1044,7 +1044,10 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       }
       if (/^코드\|분류항목\|예산\|이전결산누계\|기간결산\|결산누계\|(달성률|집행률)\|차액$/.test(h)) { mode = 'gyeol'; gkind = h.includes('집행률') ? 'out' : 'in'; return; }
       if (mode === 'gyeol' && c.length === 8 && /^\d{3,8}$/.test(c[0])) {
-        if (/^9999/.test(c[0])) return;                                   // 부총계·이월·총액 줄은 계산 줄
+        if (/^9999/.test(c[0])) {                                         // 부총계·이월·총액 줄은 계산 줄 (전기이월만 가져옴)
+          if (gkind === 'in' && c[1].replace(/\s/g, '') === '전기이월') out.carryIn = Number(String(c[5]).replace(/[^\d-]/g, '')) || 0;
+          return;
+        }
         const raw = String(tr.children[1].textContent || '').replace(/\u00a0/g, ' ').replace(/^[ \t\r\n]+/, '');
         const lvl = Math.floor((raw.match(/^\u3000*/) || [''])[0].length / 2);
         out.items.push({ code: c[0], level: lvl, name: c[1].replace(/^\u3000+/, '').trim(), kind: gkind, budget: Number(String(c[2]).replace(/[^\d-]/g, '')) || 0 });
@@ -1202,6 +1205,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         return `<div class="fin-panel" style="text-align:left"><b>결산서 파일: ${esc(f.name)}</b> (${f.fy || '?'} 회계연도) — 수입 항목 ${ins.length}개 · 지출 항목 ${outs.length}개 · 예산 적힌 칸 ${f.items.filter(x => x.budget).length}개<br>
           <span class="fin-muted">${esc(ins.slice(0, 4).map(x => x.code + ' ' + x.name).join(', '))}${ins.length > 4 ? ' …' : ''} / ${esc(outs.slice(0, 4).map(x => x.code + ' ' + x.name).join(', '))}${outs.length > 4 ? ' …' : ''}</span><br>
           <label class="fin-chk"><input type="checkbox" data-wbud="${i}" checked> 예산도 함께</label>
+          ${f.carryIn !== undefined ? `<label class="fin-chk"><input type="checkbox" data-wcar="${i}" checked> 전기이월 ${won(f.carryIn)}원도 함께</label>` : ''}
           <button class="fb fb-blue" data-items="${i}" ${f.fy ? '' : 'disabled'}>${esc(bookName(st.book))} ${f.fy} 항목표${bud ? '·예산' : ''}을 이 결산서대로 바꾸기</button></div>`;
       }).join('');
       $('[data-prev]', m).innerHTML = `${itemBox}
@@ -1245,7 +1249,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       });
       $$('[data-items]', m).forEach(btn => btn.addEventListener('click', async () => {
         const f = p.itemFiles[Number(btn.dataset.items)], withBud = $(`[data-wbud="${btn.dataset.items}"]`, m).checked;
-        if (!confirm(`${bookName(st.book)} ${f.fy} 회계연도의 항목표${withBud ? '와 예산' : ''}을 이 결산서대로 바꿉니다.\n(이미 입력한 기록은 그대로 남고, 같은 코드면 새 이름으로 보입니다)`)) return;
+        const withCar = f.carryIn !== undefined && !!$(`[data-wcar="${btn.dataset.items}"]`, m)?.checked;
+        if (!confirm(`${bookName(st.book)} ${f.fy} 회계연도의 항목표${withBud ? '·예산' : ''}${withCar ? '·전기이월' : ''}을 이 결산서대로 바꿉니다.\n(이미 입력한 기록은 그대로 남고, 같은 코드면 새 이름으로 보입니다)`)) return;
         const items = f.items.map(({ code, level, name, kind }) => ({ code, level, name, kind }));
         // 예산은 아래 항목 것만 (위 항목은 자동 합계)
         const budget = {};
@@ -1253,7 +1258,10 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         const { F, db } = await fs();
         busy(true);
         try {
-          await F.setDoc(F.doc(db, 'finance', st.book, 'years', String(f.fy)), withBud ? { items, budget, updatedAt: nowIso(), updatedBy: FS.email } : { items, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true });
+          const data = { items, updatedAt: nowIso(), updatedBy: FS.email };
+          if (withBud) data.budget = budget;
+          if (withCar) data.carryIn = f.carryIn;
+          await F.setDoc(F.doc(db, 'finance', st.book, 'years', String(f.fy)), data, { merge: true });
           delete st.years[st.book + '/' + f.fy];
           toast('항목표를 바꿨습니다. 미리보기를 새로 만듭니다.');
           btn.disabled = true; btn.textContent = '✔ 바꿨습니다';
