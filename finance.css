@@ -333,3 +333,21 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-pwrap > .fb { padding-left: 0; padding-right: 0; }
   .fin-actions > b { line-height: 1.5; }
 }
+
+/* 결산서: 화면용 이름 칸 들여쓰기, 휴대폰은 핵심 칸만 */
+.rep-sub { display: none; }
+.fin-rep td.rn { padding-left: calc(8px + var(--lv, 0) * 28px) !important; }
+@media (max-width: 640px) {
+  .fin-report .fin-sign { display: none; }
+  .fin:not(.fin-showall) .fin-report .rep-sub { display: block; margin: 14px 0 4px; font-size: 15px; }
+  .fin:not(.fin-showall) .rep-slim { display: table; width: 100%; table-layout: fixed; font-size: 13px; }
+  .fin:not(.fin-showall) .rep-slim .cd, .fin:not(.fin-showall) .rep-slim .rp, .fin:not(.fin-showall) .rep-slim .rd,
+  .fin:not(.fin-showall) .rs-year .rc, .fin:not(.fin-showall) .rs-period .rb { display: none; }
+  .fin:not(.fin-showall) .rep-slim td { padding: 8px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+  .fin:not(.fin-showall) .rep-slim td.rn { padding-left: calc(6px + var(--lv, 0) * 12px) !important; }
+  .fin:not(.fin-showall) .rep-slim .rn { width: auto !important; }
+  .fin:not(.fin-showall) .rep-slim .rb, .fin:not(.fin-showall) .rep-slim .rc, .fin:not(.fin-showall) .rep-slim .rt { width: 88px !important; }
+  .fin:not(.fin-showall) .rep-slim .rr { width: 48px !important; text-align: right; }
+  .fin:not(.fin-showall) .rep-slim td.th { font-size: 12.5px; text-align: center !important; }
+  .fin:not(.fin-showall) .fin-report > p { font-size: 13px; color: #555; }
+}

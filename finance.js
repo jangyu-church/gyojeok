@@ -980,19 +980,25 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   const signBox = () => `<div id='signBox' align='right' class="fin-sign"><table border='1'><tr height='22' align='center'>${signLabels().map(l => `<td width='70'>${esc(l)}</td>`).join('')}</tr><tr height='80' align='center'>${signLabels().map(() => '<td></td>').join('')}</tr></table></div>`;
   const BG = ['#8b9dc3', '#dfe3ee', '#f7f7f7', '#ffffff'];
   // 화면 · 인쇄 · 엑셀이 모두 이 한 가지 모양을 씀
-  function reportHtml(R, { forExcel = false } = {}) {
+  function reportHtml(R, { forExcel = false, screen = false } = {}) {
     const n = v => v === null || v === undefined ? '' : won(v);
-    const numTd = v => `<td align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
-    const table = (side, rateLabel) => `<table width='100%' border='1' cellpadding='0' cellspacing='0' class="fin-rep">
-      <tr align="center" style="height:20px;"><td class="th cd" style="width:60px;">코드</td><td class="th" style="width:150px;">분류항목</td><td class="th" style="width:80px;">예산</td><td class="th" style="width:80px;">이전결산누계</td><td class="th" style="width:80px;">기간결산</td><td class="th" style="width:80px;">결산누계</td><td class="th" style="width:60px;">${rateLabel}</td><td class="th" style="width:80px;">차액</td></tr>
+    const numTd = (v, c) => `<td class="${c}" align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
+    // 휴대폰: 처음부터 본 결산이면 '예산·결산누계·달성률', 기간만 본 결산이면 '기간결산·결산누계·달성률'
+    const fromStart = R.from === fyRange(R.fy)[0];
+    const name = r => screen ? `<td class="rn fin-lv" style="--lv:${r.level};text-align:left;white-space:nowrap;">${esc(r.name)}</td>`
+      : `<td style="padding-left:5px;text-align:left;white-space:nowrap;">&nbsp;&nbsp;${'　　'.repeat(r.level)}${esc(r.name)}</td>`;
+    const table = (side, rateLabel) => `<table width='100%' border='1' cellpadding='0' cellspacing='0' class="fin-rep${screen ? ` rep-slim ${fromStart ? 'rs-year' : 'rs-period'}` : ''}">
+      <tr align="center" style="height:20px;"><td class="th cd" style="width:60px;">코드</td><td class="th rn" style="width:150px;">분류항목</td><td class="th rb" style="width:80px;">예산</td><td class="th rp" style="width:80px;">이전결산누계</td><td class="th rc" style="width:80px;">기간결산</td><td class="th rt" style="width:80px;">결산누계</td><td class="th rr" style="width:60px;">${rateLabel}</td><td class="th rd" style="width:80px;">차액</td></tr>
       ${side.rows.map(r => `<tr style="height:20px;background-color:${r.special ? BG[0] : BG[Math.min(r.level, 3)]};">
         <td class="cd" style="padding-left:5px;text-align:left;">${esc(r.code)}</td>
-        <td style="padding-left:5px;text-align:left;white-space:nowrap;">&nbsp;&nbsp;${'　　'.repeat(r.level)}${esc(r.name)}</td>
-        ${numTd(r.B)}${numTd(r.P)}${numTd(r.C)}${numTd(r.T)}<td align="right">${esc(r.rate)}</td>${numTd(r.diff)}</tr>`).join('')}
+        ${name(r)}
+        ${numTd(r.B, 'rb')}${numTd(r.P, 'rp')}${numTd(r.C, 'rc')}${numTd(r.T, 'rt')}<td class="rr" align="right">${esc(r.rate)}</td>${numTd(r.diff, 'rd')}</tr>`).join('')}
     </table>`;
+    const bar = screen ? `<label class="fin-slimbar"><input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(이전결산누계·${fromStart ? '기간결산' : '예산'}·차액까지)</small></label>` : '';
     const cap = `<p>회계년도 : ${R.fy}년, 기간 : ${compact(R.from)}~${compact(R.to)}</p>`;
-    const body = `${cap}${signBox()}<p></p>${table(R.inc, '달성률')}
-      <div class="fin-pagebreak"></div>${forExcel ? '<p></p>' : ''}${signBox()}<p></p>${table(R.exp, '집행률')}`;
+    const sub = t => screen ? `<h3 class="fin-sub rep-sub">${t}</h3>` : '';
+    const body = `${cap}${bar}${signBox()}<p></p>${sub('수입')}${table(R.inc, '달성률')}
+      <div class="fin-pagebreak"></div>${forExcel ? '<p></p>' : ''}${signBox()}<p></p>${sub('지출')}${table(R.exp, '집행률')}`;
     return forExcel ? `<meta http-equiv=Content-Type content="text/html; charset=utf-8"><style>td { mso-number-format:\@; } .th{background:#eeeeee;}</style>${body}` : body;
   }
   async function viewReport(m) {
@@ -1023,7 +1029,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       el('[data-from]').value = compact(r[0]); el('[data-to]').value = compact(r[1]); run();
     }));
     const draw = () => {
-      el('[data-out]').innerHTML = reportHtml(s.R);
+      el('[data-out]').innerHTML = reportHtml(s.R, { screen: true });
       el('[data-msg]').innerHTML = s.R.ok ? '' : '<span class="fin-bad">수입 총액과 지출 총액이 맞지 않습니다. 이월 금액을 확인해 주세요.</span>';
     };
     const run = async () => {
