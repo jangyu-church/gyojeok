@@ -2404,7 +2404,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   }
 
   window.GyojeokFinance = {
-    start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; st.rep = null; st.fam = null; st.exp = null; st.cashS = null; st.jrnS = null; shell(); },
+    start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; st.rep = null; st.fam = null; st.exp = null; st.cashS = null; st.jrnS = null; if (opts.view) { st.view = opts.view; ls.set('gj_fin_view', opts.view); } shell(); },
     refresh() { if (O && $('#finMain') && st.view === 'install') render(); },
     _t: { weekOf, fyOf, parseDay }      // 시험용
   };

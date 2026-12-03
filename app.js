@@ -2484,7 +2484,7 @@
       <p class="tip" style="text-align:center;margin-top:24px">교적부 · 데이터는 교회 구글 시트에만 저장됩니다</p>`;
     $('[data-pw]', v)?.addEventListener('click', openPassword);
     // 파이어베이스: 교적·재정 권한을 한 화면(재정 → 사용자 권한 관리)에서
-    $('[data-users]', v)?.addEventListener('click', () => { if (FIRE) { try { localStorage.setItem('gj_fin_view', JSON.stringify('roles')); } catch (e) { /* 무시 */ } openFinance(S.me); } else openUsers(); });
+    $('[data-users]', v)?.addEventListener('click', () => { if (FIRE) openFinance(S.me, 'roles'); else openUsers(); });
     $$('[data-theme-pick]', v).forEach(bt => bt.addEventListener('click', () => {
       store.set('gj_theme', bt.dataset.themePick); applyTheme(bt.dataset.themePick); renderView();
     }));
@@ -2891,7 +2891,7 @@
       document.head.appendChild(el);
     });
   }
-  async function openFinance(me) {
+  async function openFinance(me, view) {
     busy(true);
     try {
       if (!window.GyojeokFinance) {
@@ -2901,7 +2901,7 @@
       while (stack.length) popSheet();
       S.finOpen = true;
       window.GyojeokFinance.start({
-        me: me || S.me,
+        me: me || S.me, view: view || '',
         churchName: (S.settings && S.settings.churchName) || CFG.CHURCH_NAME || '',
         fb: window.GyojeokFB,
         ui: { esc, toast, busy, icon, installCard, bindInstallCard,
