@@ -1050,7 +1050,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         }
         const raw = String(tr.children[1].textContent || '').replace(/\u00a0/g, ' ').replace(/^[ \t\r\n]+/, '');
         const lvl = Math.floor((raw.match(/^\u3000*/) || [''])[0].length / 2);
-        out.items.push({ code: c[0], level: lvl, name: c[1].replace(/^\u3000+/, '').trim(), kind: gkind, budget: Number(String(c[2]).replace(/[^\d-]/g, '')) || 0 });
+        out.items.push({ code: c[0], level: lvl, name: c[1].replace(/^\u3000+/, '').trim(), kind: gkind, budget: Number(String(c[2]).replace(/[^\d-]/g, '')) || 0, total: Number(String(c[5]).replace(/[^\d-]/g, '')) || 0 });
         return;
       }
       const amt = x => Number(String(x).replace(/[^\d-]/g, '')) || 0;
@@ -1102,6 +1102,17 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       }
       parentIdx = found;
     });
+  }
+  const pathMap = new Map();          // '회계|수입or지출|분류항목' → 코드  (옛 이름 → 지금 항목)
+  const pmKey = (kind, path) => st.book + '|' + kind + '|' + norm(path);
+  // 이름이 비슷한 형제 항목 찾기 (예: '사랑관(구관)' ↔ '디모데관(구관)')
+  function guessItem(yr, kind, path) {
+    const segs = path.split(' ').filter(Boolean), last = norm(segs[segs.length - 1]), parent = norm(segs.slice(0, -1).join(' '));
+    const all = []; const stack = [];
+    itemsOf(yr, kind).forEach(it => { stack.length = it.level; stack[it.level] = it.name; if (!it.parent) all.push({ code: it.code, path: stack.slice(0, it.level + 1).join(' ') }); });
+    const score = (a, b) => { let best = 0; for (let i = 0; i < a.length; i++) for (let j = i + 2; j <= a.length; j++) if (b.includes(a.slice(i, j))) best = Math.max(best, j - i); return best; };
+    const sib = all.filter(x => norm(x.path.split(' ').slice(0, -1).join(' ')) === parent).map(x => ({ ...x, s: score(last, norm(x.path.split(' ').pop())) })).sort((a, b) => b.s - a.s);
+    return { all, pick: sib.length && sib[0].s >= 2 && (sib.length === 1 || sib[0].s > sib[1].s) ? sib[0].code : '' };
   }
   async function viewImport(m) {
     m.innerHTML = `${title('옛 자료 가져오기')}
@@ -1155,7 +1166,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const keyOf = parts => { const k = parts.join('|'); const n = (seenKey.get(k) || 0) + 1; seenKey.set(k, n); return 'old|' + k + '|' + n; };
       // 수입 (상세 결산)
       inc.forEach(r => {
-        const fy = fyOf(r.date), codes = r.code && itemsOf(years[fy], 'in').some(it => it.code === r.code) ? [r.code] : (P.in[fy].get(norm(r.path)) || []);
+        const fy = fyOf(r.date), codes = r.code && itemsOf(years[fy], 'in').some(it => it.code === r.code) ? [r.code] : pathMap.has(pmKey('in', r.path)) ? [pathMap.get(pmKey('in', r.path))] : (P.in[fy].get(norm(r.path)) || []);
         if (codes.length !== 1) { unknownPath.set('수입 · ' + r.path, (unknownPath.get('수입 · ' + r.path) || 0) + 1); if (!codes.length) miss('in', fy, r.path); return; }
         let who = null, nameText = '';
         const id = digits(r.id);
@@ -1167,14 +1178,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           amount: r.amount, channel: r.channel || '', memo: r.memo, importKey: keyOf(['in', r.date, codes[0], id, r.name, r.amount, r.memo]) });
       });
       // 지출: 지출검색 파일이 있으면 그 코드, 없으면 상세 결산의 분류항목으로
-      const outSrc = codeOut.length ? codeOut.map(r => ({ ...r, codes: [r.code] })) : outDetail.map(r => ({ ...r, codes: P.out[fyOf(r.date)].get(norm(r.path)) || [] }));
+      const outSrc = codeOut.length ? codeOut.map(r => ({ ...r, codes: [r.code] })) : outDetail.map(r => ({ ...r, codes: pathMap.has(pmKey('out', r.path)) ? [pathMap.get(pmKey('out', r.path))] : (P.out[fyOf(r.date)].get(norm(r.path)) || []) }));
       outSrc.forEach(r => {
         const fy = fyOf(r.date);
         if (!r.codes.length) { unknownPath.set('지출 · ' + r.path, (unknownPath.get('지출 · ' + r.path) || 0) + 1); miss('out', fy, r.path); return; }
-        if (r.codes.length > 1) {                                       // 같은 이름 항목 → 금액별로 골라 주기
-          const k = r.path + '|' + r.amount; const a = amb.get(k) || { path: r.path, amount: r.amount, codes: r.codes, n: 0, pick: '' }; a.n++; amb.set(k, a);
-        }
-        entries.push({ kind: 'out', fy, week: r.week || '', date: r.date, code: r.codes.length === 1 ? r.codes[0] : '', ambKey: r.codes.length > 1 ? r.path + '|' + r.amount : '', itemName: '', memberId: '', donorId: '', nameText: '', householdId: '', spouseId: '',
+        entries.push({ kind: 'out', fy, week: r.week || '', date: r.date, code: r.codes.length === 1 ? r.codes[0] : '', ambKey: r.codes.length > 1 ? fy + '|' + r.path : '', ambCodes: r.codes.length > 1 ? r.codes : null, pick: '', itemName: '', memberId: '', donorId: '', nameText: '', householdId: '', spouseId: '',
           payee: r.payee || '', amount: r.amount, channel: r.channel || '', memo: r.memo, importKey: keyOf(['out', r.date, r.path, r.amount, r.memo]) });
       });
       // 이미 옮긴 줄
@@ -1186,6 +1194,28 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         snap.docs.forEach(d => { const v = d.data(); if (v.importKey && !v.deleted) have.add(v.importKey); });
       }
       const fresh = entries.filter(x => !have.has(x.importKey));
+      // 같은 이름 항목(도서비·활동비·퇴직적립금 등): 결산서 항목별 합계로 금액 묶음을 나눠 봄 → 안 되면 줄마다 고르게
+      const totals = {};
+      parsed.forEach(x => (x.items || []).forEach(it => { if (x.fy) totals[x.fy + '|' + it.kind + '|' + it.code] = it.total; }));
+      fresh.filter(e => e.ambKey).forEach(e => {
+        const a = amb.get(e.ambKey) || { key: e.ambKey, fy: e.fy, path: e.ambKey.split('|').slice(1).join('|'), codes: e.ambCodes, list: [], auto: false };
+        a.list.push(e); amb.set(e.ambKey, a);
+      });
+      amb.forEach(a => {
+        a.target = a.codes.map(c => totals[a.fy + '|out|' + c]);
+        const groups = [...a.list.reduce((mp, e) => mp.set(e.amount, (mp.get(e.amount) || 0) + e.amount), new Map())];
+        if (a.codes.length === 2 && a.target.every(t => t !== undefined) && groups.length <= 12) {
+          const sols = [];
+          for (let mask = 0; mask < (1 << groups.length); mask++) {
+            const s0 = groups.reduce((t, g, i) => t + (mask >> i & 1 ? g[1] : 0), 0);
+            if (s0 === a.target[0] && groups.reduce((t, g) => t + g[1], 0) - s0 === a.target[1]) sols.push(mask);
+          }
+          if (sols.length === 1) { const on = new Set(groups.filter((g, i) => sols[0] >> i & 1).map(g => g[0])); a.list.forEach(e => { e.pick = on.has(e.amount) ? a.codes[0] : a.codes[1]; }); a.auto = true; return; }
+        }
+        // 미리 채움: 금액이 큰 쪽을 첫 코드로 (줄마다 바꿀 수 있음)
+        const amts = [...new Set(a.list.map(e => e.amount))].sort((x, y) => y - x);
+        a.list.forEach(e => { e.pick = a.codes[Math.min(amts.indexOf(e.amount), a.codes.length - 1)]; });
+      });
       // 합계 확인 (수입검색 파일과)
       const sumIn = inc.reduce((t, r) => t + r.amount, 0), sumCodeIn = codeIn.reduce((t, r) => t + r.amount, 0);
       return { incFrom: incList.length ? 'list' : 'detail', missing: [...missing.values()], knownCode, unknownCodes, itemFiles, files: parsed.map(x => x.name), years, entries, fresh, dup: entries.length - fresh.length, unknownPath, amb, people, codeIn, codeUnknown, sumIn, sumCodeIn, usedCodeOut: codeOut.length > 0, outDetailN: outDetail.length };
@@ -1195,9 +1225,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const p = plan, ins = p.fresh.filter(e => e.kind === 'in'), outs = p.fresh.filter(e => e.kind === 'out');
       const sum = l => l.reduce((t, e) => t + e.amount, 0);
       const ambList = [...p.amb.values()];
+      const ambSum = a => a.codes.map(c => a.list.filter(e => e.pick === c).reduce((t, e) => t + e.amount, 0));
+      const ambOk = a => a.target.every(t => t !== undefined) && ambSum(a).every((v, i) => v === a.target[i]);
       const yrOf = e => p.years[e.fy];
       const groups = new Map();
-      p.fresh.forEach(e => { const code = e.code || (p.amb.get(e.ambKey) || {}).pick || ''; const k = e.kind + '|' + code + '|' + (code ? '' : e.ambKey); const g = groups.get(k) || { kind: e.kind, code, name: code ? itemPath(yrOf(e), code) : '(아래에서 골라 주세요) ' + (p.amb.get(e.ambKey) || {}).path, n: 0, sum: 0 }; g.n++; g.sum += e.amount; groups.set(k, g); });
+      p.fresh.forEach(e => { const code = e.code || e.pick || ''; const k = e.kind + '|' + code; const g = groups.get(k) || { kind: e.kind, code, name: code ? itemPath(yrOf(e), code) : '(아래에서 골라 주세요)', n: 0, sum: 0 }; g.n++; g.sum += e.amount; groups.set(k, g); });
       const gl = [...groups.values()].sort((a, b) => (a.kind + a.code).localeCompare(b.kind + b.code));
       const itemBox = p.itemFiles.map((f, i) => {
         const ins = f.items.filter(x => x.kind === 'in'), outs = f.items.filter(x => x.kind === 'out');
@@ -1219,23 +1251,35 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           ${p.codeUnknown.length ? `<tr><th class="fin-bad">항목표에 없는 코드</th><td>${p.codeUnknown.length}줄 — ${p.unknownCodes.map(([c, pth]) => `${esc(c)} ${esc(pth)}`).join(', ')}<br>→ 재정종류가 맞는지 확인하고, 맞다면 이 회계의 <b>결산서 파일</b>을 함께 넣어 항목표를 먼저 맞춰 주세요. 이 줄들은 옮기지 않습니다.</td></tr>` : ''}
           ${p.codeIn.length && !p.sumIn ? `<tr><th>수입검색 파일</th><td>이름이 없는 파일이라 수입은 옮기지 않습니다. 이 회계의 <b>상세 결산</b> 파일(이름·ID가 있는 것)을 넣어 주세요.</td></tr>` : ''}
         </table>
-        ${ambList.length ? `<h3 class="fin-sub">같은 이름 항목 구분 (지출검색 파일을 함께 넣으면 자동으로 됩니다)</h3><table class="fin-list"><thead><tr><th>분류항목</th><th>금액</th><th>건수</th><th>어느 항목인가요?</th></tr></thead><tbody>
-          ${ambList.map((a, i) => `<tr><td class="left">${esc(a.path)}</td><td class="num">${won(a.amount)}</td><td>${a.n}</td><td><select class="fi" data-amb="${i}"><option value="">고르기</option>${a.codes.map(c => `<option value="${c}" ${a.pick === c ? 'selected' : ''}>${c} ${esc(itemPath(Object.values(p.years)[0], c))}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>` : ''}
-        ${p.missing.length && canManage() ? `<div class="fin-panel" style="text-align:left"><b>항목표에 없는 분류항목 ${p.missing.length}개</b><br>
-          ${p.missing.map(x => `${x.kind === 'in' ? '수입' : '지출'} · ${esc(x.path)}${p.knownCode.get(x.kind + '|' + norm(x.path)) ? ` <span class="fin-muted">(코드 ${esc(p.knownCode.get(x.kind + '|' + norm(x.path)))})</span>` : ' <span class="fin-muted">(코드는 새로 붙임)</span>'}`).join('<br>')}
-          <div class="fin-actions"><button class="fb fb-blue" data-addmiss>모르는 항목을 ${esc(bookName(st.book))} 항목표에 더하기</button></div></div>` : ''}
+        ${ambList.length ? `<h3 class="fin-sub">같은 이름 항목 구분</h3>
+          ${ambList.map((a, i) => { const sum = ambSum(a), good = ambOk(a), yr = p.years[a.fy];
+            const head = a.codes.map((c, j) => `${esc(itemPath(yr, c) || c)} (${c}): <b>${won(sum[j])}</b>${a.target[j] !== undefined ? ` / 결산서 ${won(a.target[j])}` : ''}`).join(' · ');
+            return `<div class="fin-panel" style="text-align:left"><b>${esc(a.path)}</b> ${a.list.length}건 — ${a.auto ? '<span class="fin-ok">결산서 금액으로 자동 구분 ✔</span>' : good ? '<span class="fin-ok">결산서와 맞음 ✔</span>' : a.target.every(t => t !== undefined) ? '<span class="fin-bad">결산서와 아직 다름 — 아래에서 줄마다 골라 주세요</span>' : '<span class="fin-muted">결산서가 없어 금액으로 미리 골라 두었습니다. 확인해 주세요</span>'}<br><span class="fin-muted">${head}</span>
+              ${a.auto ? '' : `<div class="fin-scroll" style="max-height:260px;margin-top:6px"><table class="fin-list"><thead><tr><th>날짜</th><th>금액</th><th>비고</th><th>어느 항목인가요?</th></tr></thead><tbody>
+                ${a.list.map((e, k) => `<tr><td>${compact(e.date)}</td><td class="num">${won(e.amount)}</td><td class="left">${esc(e.memo || '')}</td><td><select class="fi" data-ambrow="${i}:${k}">${a.codes.map(c => `<option value="${c}" ${e.pick === c ? 'selected' : ''}>${esc(itemPath(yr, c) || c)} (${c})</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`}</div>`; }).join('')}` : ''}
+        ${p.missing.length && canManage() ? `<div class="fin-panel" style="text-align:left"><b>항목표에 없는 분류항목 ${p.missing.length}개</b> — 이름이 바뀐 항목이면 지금 항목을 고르고, 새 항목이면 그대로 두세요.
+          <table class="fin-list" style="margin-top:6px"><thead><tr><th>구분</th><th>파일의 분류항목</th><th>건수</th><th>어느 항목인가요?</th></tr></thead><tbody>
+          ${p.missing.map((x, i) => { const g = guessItem(p.years[x.fy], x.kind, x.path); x.choice = x.choice !== undefined ? x.choice : g.pick; const kc = p.knownCode.get(x.kind + '|' + norm(x.path));
+            const n = p.unknownPath.get((x.kind === 'in' ? '수입 · ' : '지출 · ') + x.path) || '';
+            return `<tr><td>${x.kind === 'in' ? '수입' : '지출'}</td><td class="left">${esc(x.path)}</td><td>${n}</td><td class="left"><select class="fi" data-mapsel="${i}" style="max-width:420px">
+              <option value="">새 항목으로 더하기${kc ? ` (코드 ${esc(kc)})` : ' (코드 새로 붙임)'}</option>
+              ${g.all.map(o => `<option value="${o.code}" ${x.choice === o.code ? 'selected' : ''}>= ${esc(o.path)} (${o.code})</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table>
+          <div class="fin-actions"><button class="fb fb-blue" data-addmiss>고른 대로 맞추기</button></div></div>` : ''}
         <h3 class="fin-sub">항목별 합계 (옛 결산서와 비교해 보세요)</h3>
         <table class="fin-list"><thead><tr><th>구분</th><th>코드</th><th>항목</th><th>건수</th><th>합계</th></tr></thead><tbody>
           ${gl.map(g => `<tr><td>${g.kind === 'in' ? '수입' : '지출'}</td><td>${esc(g.code)}</td><td class="left">${esc(g.name)}</td><td>${g.n}</td><td class="num">${won(g.sum)}</td></tr>`).join('')}</tbody></table>
         <div class="fin-actions"><button class="fb fb-save" data-go3 ${p.fresh.length ? '' : 'disabled'}>${p.fresh.length.toLocaleString()}건 옮기기</button> <span data-prog></span></div>`;
-      $$('[data-amb]', m).forEach(sel => sel.addEventListener('change', () => { ambList[Number(sel.dataset.amb)].pick = sel.value; drawPlan(); }));
+      $$('[data-ambrow]', m).forEach(sel => sel.addEventListener('change', () => { const [i, k] = sel.dataset.ambrow.split(':').map(Number); ambList[i].list[k].pick = sel.value; const y = window.scrollY; drawPlan(); window.scrollTo(0, y); }));
+      $$('[data-mapsel]', m).forEach(sel => sel.addEventListener('change', () => { p.missing[Number(sel.dataset.mapsel)].choice = sel.value; }));
       $('[data-addmiss]', m)?.addEventListener('click', async () => {
-        if (!confirm(`분류항목 ${p.missing.length}개를 ${bookName(st.book)} 항목표에 더합니다. 계속할까요?`)) return;
+        const mapped = p.missing.filter(x => x.choice), added = p.missing.filter(x => !x.choice);
+        if (!confirm(`${mapped.length ? `이름이 바뀐 항목 ${mapped.length}개는 고른 항목으로 맞추고` : ''}${mapped.length && added.length ? ', ' : ''}${added.length ? `새 항목 ${added.length}개는 ${bookName(st.book)} 항목표에 더합니다` : ''}. 계속할까요?`)) return;
+        mapped.forEach(x => pathMap.set(pmKey(x.kind, x.path), x.choice));
         const { F, db } = await fs();
         busy(true);
         try {
           const byFy = new Map();
-          p.missing.forEach(x => byFy.set(x.fy, (byFy.get(x.fy) || []).concat(x)));
+          added.forEach(x => byFy.set(x.fy, (byFy.get(x.fy) || []).concat(x)));
           for (const [fy, list] of byFy) {
             const yr = await loadYear(st.book, fy);
             const items = (yr.items || []).map(({ code, level, name, kind }) => ({ code, level, name, kind }));
@@ -1243,7 +1287,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
             await F.setDoc(F.doc(db, 'finance', st.book, 'years', String(fy)), { items, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true });
             delete st.years[st.book + '/' + fy];
           }
-          toast('항목을 더했습니다. 미리보기를 새로 만듭니다.');
+          toast('맞췄습니다. 미리보기를 새로 만듭니다.');
           const again = $('[data-files]', m); if (again.files.length) again.dispatchEvent(new Event('change'));
         } catch (x) { toast(denied(x) ? '권한이 없습니다' : x.message); } finally { busy(false); }
       });
@@ -1269,8 +1313,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         } catch (x) { toast(denied(x) ? '권한이 없습니다' : x.message); } finally { busy(false); }
       }));
       $('[data-go3]', m).addEventListener('click', async () => {
-        if (ambList.some(a => !a.pick)) return toast('같은 이름 항목을 모두 골라 주세요 (또는 지출검색 파일을 함께 넣어 주세요)');
-        const list = p.fresh.map(e => { const x = { ...e }; if (!x.code) x.code = p.amb.get(x.ambKey).pick; delete x.ambKey; const it = [...itemsOf(p.years[x.fy], x.kind)].find(i => i.code === x.code); x.itemName = it ? it.name : ''; return x; });
+        const bad = ambList.filter(a => a.target.every(t => t !== undefined) && !ambOk(a));
+        if (bad.length && !confirm(`같은 이름 항목 ${bad.map(a => a.path).join(', ')}의 합계가 결산서와 다릅니다. 그래도 옮길까요?`)) return;
+        const list = p.fresh.map(e => { const x = { ...e }; if (!x.code) x.code = x.pick; delete x.ambKey; delete x.ambCodes; delete x.pick; const it = [...itemsOf(p.years[x.fy], x.kind)].find(i => i.code === x.code); x.itemName = it ? it.name : ''; return x; });
         if (!confirm(`${bookName(st.book)}에 ${list.length.toLocaleString()}건을 옮깁니다. 계속할까요?`)) return;
         const prog = $('[data-prog]', m);
         busy(true);
