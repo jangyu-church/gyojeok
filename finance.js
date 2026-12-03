@@ -39,7 +39,7 @@
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['dir', '교인 찾기'], ['donors', '교인 외 헌금자'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
+  const MENU_ADMIN = [['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
   const STAGE = {};
   const PAY_CHANNELS = ['계좌이체', '현금', '카드', '자동이체'];
   const SIGN_DEFAULT = ['담임목사', '재정부장', '회계', '결제자'];
@@ -504,15 +504,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       pop.innerHTML = (list.length ? list.map((p, i) => `<button type="button" data-i="${i}" class="${p.kind === 'd' ? 'donor' : ''}"><b>${esc(p.name)}</b>
           <span>ID ${esc(p.shownId || '-')}</span><span>${p.kind === 'd' ? '교인 외' : `세대주 ${esc(p.headName || '-')} · ${esc(p.relation || '-')}`}</span></button>`).join('')
         : `<div class="fin-pop-empty">‘${esc(q)}’ 교인을 찾지 못했습니다.</div>`) +
-        (r.idMode ? '' : `<div class="fin-pop-foot"><button type="button" class="fb fb-gray fb-sm" data-zero>ID 0 으로 이름만 적기</button>
-          <button type="button" class="fb fb-blue fb-sm" data-newdonor>교인 외 헌금자로 등록</button></div>`);
+        (r.idMode ? '' : `<div class="fin-pop-foot"><button type="button" class="fb fb-blue fb-sm" data-zero>무아이디(0번)로 이름만 적기</button>
+          <span class="fin-muted">교인이 아닌 분은 0번으로 저장합니다. 나중에 교인으로 등록되면 가족단위검색의 [무ID검색]으로 새 ID에 연결합니다.</span></div>`);
       pop.hidden = false;
       $$('[data-i]', pop).forEach(b => b.addEventListener('click', () => pick(list[Number(b.dataset.i)])));
       $('[data-zero]', pop)?.addEventListener('click', setNameOnly);
-      $('[data-newdonor]', pop)?.addEventListener('click', async () => {
-        const d = await addDonor(el('[data-pname]').value.trim());
-        if (d) pick(person('d', d));
-      });
     };
     el('[data-psearch]').addEventListener('click', search);
     el('[data-pname]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
@@ -1602,7 +1598,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <tr><th>헌금인</th><td colspan="3" class="fin-who"><input class="fi fi-gray" data-pid readonly style="width:70px" value="${esc(f.who ? f.who.shownId : '0')}">
             <input class="fi" data-pname placeholder="이름" style="width:130px" value="${esc(f.who ? f.who.name : '')}"><button class="fb fb-gray fb-sm" data-psearch>검색</button>
             <label class="fin-chk"><input type="radio" name="fscope" value="member" ${f.scope === 'member' ? 'checked' : ''}>교인</label>
-            <label class="fin-chk" title="교적에 없는 분(교인 외 헌금자)"><input type="radio" name="fscope" value="donor" ${f.scope === 'donor' ? 'checked' : ''}>보류(교인 외)</label>
+            <label class="fin-chk" title="교인이 아닌 분: 무아이디(0번)로 적힌 기록을 이름으로 모음"><input type="radio" name="fscope" value="noid" ${f.scope === 'noid' ? 'checked' : ''}>보류(무ID)</label>
             <button class="fb fb-blue" data-reset>헌금인 초기화</button>
             <div class="fin-pop" data-pop hidden></div></td>
           <th>신앙세대주ID</th><td><input class="fi fi-gray" readonly style="width:80px" value="${esc(head ? (head.legacyId || '') : '0')}"> ${head ? esc(head.name) : ''}</td></tr>
@@ -1639,11 +1635,12 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const search = () => {
       const q = el('[data-pname]').value.trim(); if (!q) return;
       const scope = $('input[name=fscope]:checked', m).value;
-      const list = findPeople(q, { includeGone: true }).filter(p => scope === 'donor' ? p.kind === 'd' : p.kind === 'm').slice(0, 30);
+      if (scope === 'noid') return pick({ kind: 't', id: norm(q), shownId: '0', name: q, headName: '', relation: '무아이디', householdId: '', active: true });
+      const list = findPeople(q, { includeGone: true }).filter(p => p.kind === 'm' || p.kind === 'd').slice(0, 30);
       if (list.length === 1) return pick(list[0]);
       pop.innerHTML = list.length ? list.map((p, i) => `<button type="button" data-i="${i}" class="${p.kind === 'd' ? 'donor' : ''}"><b>${esc(p.name)}</b><span>ID ${esc(p.shownId || '-')}</span>
           <span>${p.kind === 'd' ? '교인 외' : `세대주 ${esc(p.headName || '-')} · ${esc(p.relation || '-')}`}${p.active ? '' : ' · 지난 교인'}</span></button>`).join('')
-        : `<div class="fin-pop-empty">‘${esc(q)}’ ${scope === 'donor' ? '교인 외 헌금자' : '교인'}을 찾지 못했습니다. ${scope === 'donor' ? '' : '‘보류(교인 외)’를 골라 다시 찾아보세요.'}</div>`;
+        : `<div class="fin-pop-empty">‘${esc(q)}’ 교인을 찾지 못했습니다. 교인이 아닌 분이면 ‘보류(무ID)’를 고르고 다시 [검색]을 눌러 주세요.</div>`;
       pop.hidden = false;
       $$('[data-i]', pop).forEach(b => b.addEventListener('click', () => pick(list[Number(b.dataset.i)])));
     };
@@ -1654,13 +1651,13 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     // 대상 사람들
     const people = () => {
       if (!f.who) return { self: [], spouse: [], family: [] };
-      const self = [f.who.kind === 'm' ? 'm:' + f.who.id : 'd:' + f.who.id];
+      const self = [f.who.kind === 'm' ? 'm:' + f.who.id : f.who.kind === 't' ? 't:' + f.who.id : 'd:' + f.who.id];
       if (f.who.kind !== 'm') return { self, spouse: self, family: self };
       const sp = spouseOf(f.who);
       const fam = f.who.householdId ? st.dir.filter(x => x.householdId === f.who.householdId).map(x => 'm:' + x.id) : self;
       return { self, spouse: sp ? self.concat('m:' + sp.id) : self, family: fam.length ? fam : self };
     };
-    const keyOf = e => e.memberId ? 'm:' + e.memberId : e.donorId ? 'd:' + e.donorId : '';
+    const keyOf = e => e.memberId ? 'm:' + e.memberId : e.donorId ? 'd:' + e.donorId : 't:' + norm(e.nameText);
     const books = () => f.allBooks ? st.books.map(b => b.id) : [st.book];
     let years = {};
     const pathOf = (e) => itemPath(years[e.book + '/' + e.fy] || null, e.code) || e.itemName || e.code;
@@ -1710,7 +1707,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const html = `<h3 class="fin-sub">무ID 헌금 내역 — ‘${esc(f.noIdName)}’ (${f.noId.length}건)</h3>
         ${f.noId.length ? `<table class="fin-list"><thead><tr><th><input type="checkbox" data-allx checked></th>${f.allBooks ? '<th>재정</th>' : ''}<th>날짜</th><th>항 목</th><th>이름(글자)</th><th>금 액</th><th>비 고</th></tr></thead><tbody>
         ${f.noId.map((e, i) => `<tr><td><input type="checkbox" data-x="${i}" checked></td>${f.allBooks ? `<td>${esc(bookName(e.book))}</td>` : ''}<td>${compact(e.date)}</td><td class="left">${esc(pathOf(e))}</td><td>${esc(e.nameText)}</td><td class="num">${won(e.amount)}</td><td class="left">${esc(e.memo || '')}</td></tr>`).join('')}</tbody></table>
-        <div class="fin-actions">${f.who ? `<button class="fb fb-blue" data-link>체크한 기록을 ${esc(f.who.name)} (ID ${esc(f.who.shownId || '-')}) 님께 연결</button>` : '<span class="fin-hint">위에서 헌금인을 고르면 연결할 수 있습니다.</span>'}</div>` : '<div class="fin-panel">이름만 적힌 기록이 없습니다.</div>'}`;
+        <div class="fin-actions">${f.who && f.who.kind !== 't' ? `<button class="fb fb-blue" data-link>체크한 기록을 ${esc(f.who.name)} (ID ${esc(f.who.shownId || '-')}) 님께 연결</button>` : '<span class="fin-hint">교인으로 등록된 분을 위(교인)에서 고르면, 체크한 0번 기록을 그분 ID로 바꿀 수 있습니다.</span>'}</div>` : '<div class="fin-panel">이름만 적힌 기록이 없습니다.</div>'}`;
       box.innerHTML = html;
       el('[data-allx]')?.addEventListener('change', e => $$('[data-x]', box).forEach(x => { x.checked = e.target.checked; }));
       el('[data-link]')?.addEventListener('click', async () => {
