@@ -5,7 +5,8 @@
  *
  * 읽고 쓰는 곳 (보안 규칙으로 막힘)
  *   financeDirectory/{memberId}        교인 명단 (읽기만) — 교적 원본(members)은 읽지 않음
- *   financeRoles/{이메일}               재정 권한 (담임목사만 관리)
+ *   appUsers/{로그인 이메일}            사용자 권한 (담임목사만 관리, 교적·재정 함께)
+ *   financeRoles/{이메일}               예전 방식 재정 권한 (새 방식으로 옮기면 지워짐)
  *   finance/_settings                  결산월·결재란 등
  *   finance/_settings/donors/{번호}     교인 외 헌금자 (9001번부터)
  *   finance/{회계}                      회계 (일반·건축·장학·선교 …)
@@ -39,7 +40,7 @@
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
+  const MENU_ADMIN = [['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '사용자 권한 관리', 'owner'], ['password', '비밀번호 바꾸기', 'idlogin'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
   const STAGE = {};
   const PAY_CHANNELS = ['계좌이체', '현금', '카드', '자동이체'];
   const SIGN_DEFAULT = ['담임목사', '재정부장', '회계', '결제자'];
@@ -249,7 +250,7 @@
   function shell() {
     document.body.classList.add('fin-mode');
     document.title = `${O.churchName} 교적·재정 — 재정`;
-    const item = ([k, label, need]) => (need === 'owner' && !isOwner()) || (need === 'manage' && !canManage()) ? '' :
+    const item = ([k, label, need]) => (need === 'owner' && !isOwner()) || (need === 'manage' && !canManage()) || (need === 'idlogin' && !(O.fb.isIdLogin && O.fb.isIdLogin())) ? '' :
       `<li><a href="#" data-go="${k}" class="${st.view === k ? 'on' : ''}">${esc(label)}</a></li>`;
     $('#root').innerHTML = `
       <div class="fin">
@@ -306,11 +307,11 @@
   function render() {
     const m = $('#finMain');
     if (!m) return;
-    if (!st.books.length && !['dir', 'roles', 'security', 'install', 'donors'].includes(st.view)) {
+    if (!st.books.length && !['dir', 'roles', 'password', 'security', 'install', 'donors'].includes(st.view)) {
       m.innerHTML = `${title('재정')}<div class="fin-panel">아직 회계가 만들어지지 않았습니다. 재정부장이나 담임목사가 재정 화면을 한 번 열면 기본 회계가 만들어집니다.</div>${footer()}`;
       return;
     }
-    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
+    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, password: viewPassword, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
     if (st.view === 'roles' && isOwner()) return viewRoles(m);
     if (views[st.view]) return views[st.view](m);
     const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
@@ -2197,53 +2198,166 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   }
 
   /* ---------- 재정 권한 관리 (담임목사만) ---------- */
+  /* ---------- 사용자 권한 관리 (담임목사만): 교인 이름에 권한을 주고, 구글 또는 아이디·비밀번호로 들어오게 ---------- */
+  const GJ_ROLE = { '': '없음', staff: '교역자 (보기·수정)', viewer: '보기만' };
+  const FIN_ROLE = { '': '없음', clerk: '회계 (입력·조회)', manager: '재정부장 (설정까지)' };
   async function viewRoles(m) {
-    m.innerHTML = `${title('재정 권한 관리')}
-      <div class="fin-note">※ 여기 등록한 구글 계정은 <b>재정만</b> 쓸 수 있습니다. 교적(교인·세대·심방·메모)은 보안 규칙이 막습니다.
-        교역자가 교적과 재정을 함께 쓰려면, 파이어베이스 규칙의 교적 이메일 목록에도 있어야 합니다.</div>
-      <table class="fin-form">
-        <tr><th>구글 이메일</th><td><input class="fi" data-email placeholder="example@gmail.com" style="width:260px"></td>
-            <th>이름</th><td><input class="fi" data-name placeholder="예: 홍길동" style="width:140px"></td></tr>
-        <tr><th>권한</th><td><label class="fin-chk"><input type="radio" name="frole" value="clerk" checked> 회계 (입력·조회)</label>
-              <label class="fin-chk"><input type="radio" name="frole" value="manager"> 재정부장 (항목·예산·결재란 설정까지)</label></td>
-            <th>사용</th><td><label class="fin-chk"><input type="checkbox" data-active checked> 사용</label></td></tr>
-      </table>
-      <div class="fin-actions"><button class="fb fb-blue fb-big" data-save>저장</button></div>
-      <div data-list><div class="fin-panel">불러오는 중…</div></div>${footer()}`;
-    const { F, db } = await fs();
-    const list = $('[data-list]', m);
-    const draw = async () => {
-      let rows = [];
-      try { rows = (await F.getDocs(F.collection(db, 'financeRoles'))).docs.map(d => ({ ...d.data(), id: d.id })); }
-      catch (e) { list.innerHTML = `<div class="fin-panel fin-err">${esc(denied(e) ? '재정 권한 목록을 읽을 수 없습니다. (financeRoles 보안 규칙이 아직 없습니다)' : e.message)}</div>`; return; }
-      list.innerHTML = `<table class="fin-list"><thead><tr><th>이메일</th><th>이름</th><th>권한</th><th>사용</th><th>수정</th></tr></thead><tbody>
-        ${rows.length ? rows.map(r => `<tr class="${r.active === false ? 'gone' : ''}"><td>${esc(r.id)}</td><td>${esc(r.name || '')}</td><td>${esc(roleName(r.role))}</td><td>${r.active === false ? '중지' : '사용'}</td>
-          <td><button class="fb fb-gray fb-sm" data-edit="${esc(r.id)}">수정</button></td></tr>`).join('')
-          : '<tr><td colspan="5" class="fin-empty">아직 등록한 재정부가 없습니다.</td></tr>'}</tbody></table>`;
-      $$('[data-edit]', list).forEach(b => b.addEventListener('click', () => {
+    const FB = O.fb;
+    const appUrl = location.origin + location.pathname;
+    const f = { id: '', name: '', memberId: '', login: 'id', email: '', loginId: '', pw: '', gyojeok: '', finance: 'clerk', active: true };
+    let rows = [], legacy = [], made = null;
+    const newPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz', d = '23456789'; let s = ''; for (let i = 0; i < 3; i++) s += a[Math.floor(Math.random() * a.length)]; for (let i = 0; i < 4; i++) s += d[Math.floor(Math.random() * d.length)]; return s; };
+    const radios = (name, obj, val) => Object.entries(obj).map(([k, l]) => `<label class="fin-chk"><input type="radio" name="${name}" value="${k}" ${val === k ? 'checked' : ''}> ${esc(l)}</label>`).join(' ');
+    try { await loadDir(); } catch (e) { /* 이름 찾기만 못 함 */ }
+
+    function draw() {
+      const editing = !!f.id;
+      m.innerHTML = `${title('사용자 권한 관리')}
+        <div class="fin-note">※ 교인 이름을 골라 권한을 줍니다. <b>교역자</b>는 교적과 재정을 함께, <b>재정부</b>는 재정만 씁니다. 여기 없는 사람은 로그인해도 아무것도 볼 수 없습니다.<br>
+          구글 계정이 있는 분은 <b>구글</b>로, 없거나 어려운 분은 <b>아이디·비밀번호</b>로 들어오게 하세요. 한 번 로그인하면 그 기기에서는 다음부터 바로 들어가집니다.</div>
+        ${made ? `<div class="fin-panel" style="text-align:left;border:2px solid #1b7a3a"><b class="fin-ok">아이디를 만들었습니다.</b> ${esc(made.name)}님께 아래 내용을 알려 드리세요. (이 화면을 벗어나면 비밀번호는 다시 볼 수 없습니다)
+            <pre data-slip style="background:#f7f7f7;padding:8px;margin:6px 0;white-space:pre-wrap">${esc(made.slip)}</pre>
+            <div class="fin-actions" style="justify-content:flex-start"><button class="fb fb-blue" data-copy>알림 글 복사</button> <button class="fb fb-gray" data-closeslip>닫기</button></div></div>` : ''}
+        <table class="fin-form">
+          <tr><th>교인 이름</th><td colspan="3"><input class="fi" data-who value="${esc(f.name)}" placeholder="이름을 넣으면 교인 명단에서 찾습니다" style="width:220px" ${editing ? 'readonly' : ''}>
+            ${f.memberId ? `<span class="fin-muted">교인 연결됨</span>` : ''}<div data-wholist></div></td></tr>
+          <tr><th>로그인 방법</th><td colspan="3">${editing ? `<b>${f.login === 'id' ? '아이디·비밀번호' : '구글'}</b> · ${esc(f.login === 'id' ? '아이디 ' + f.loginId : f.email)}`
+            : radios('flogin', { id: '아이디·비밀번호', google: '구글 계정' }, f.login)}</td></tr>
+          ${editing ? '' : f.login === 'google'
+            ? `<tr><th>구글 이메일</th><td colspan="3"><input class="fi" data-email value="${esc(f.email)}" placeholder="example@gmail.com" style="width:260px" autocapitalize="none" spellcheck="false"></td></tr>`
+            : `<tr><th>아이디</th><td><input class="fi" data-lid value="${esc(f.loginId)}" placeholder="예: 김재원" style="width:160px" autocapitalize="none" spellcheck="false"></td>
+               <th>처음 비밀번호</th><td><input class="fi" data-pw value="${esc(f.pw)}" style="width:120px" autocomplete="off"> <button class="fb fb-gray fb-sm" data-genpw>새로 만들기</button></td></tr>
+               <tr><td colspan="4" class="fin-muted" style="text-align:left">아이디는 한글 이름도 됩니다. 같은 이름이 있으면 ‘김재원2’처럼 정하세요. 비밀번호는 6자 이상이며, 그분이 로그인한 뒤 ‘비밀번호 바꾸기’에서 바꿀 수 있습니다.</td></tr>`}
+          <tr><th>교적 권한</th><td colspan="3">${radios('fgj', GJ_ROLE, f.gyojeok)}</td></tr>
+          <tr><th>재정 권한</th><td colspan="3">${radios('ffin', FIN_ROLE, f.finance)}</td></tr>
+          <tr><th>사용</th><td colspan="3"><label class="fin-chk"><input type="checkbox" data-active ${f.active ? 'checked' : ''}> 사용 (끄면 바로 못 들어옵니다. 입력한 기록은 남습니다)</label></td></tr>
+        </table>
+        <div class="fin-actions"><button class="fb fb-blue fb-big" data-save>${editing ? '고친 대로 저장' : f.login === 'id' ? '아이디 만들고 저장' : '저장'}</button>${editing ? ' <button class="fb fb-gray fb-big" data-new>새로 등록</button>' : ''}</div>
+        ${editing && f.login === 'id' ? `<div class="fin-note">비밀번호를 잊으셨으면: 담임목사도 남의 비밀번호는 바꿀 수 없습니다. 이 아이디의 <b>사용</b>을 끄고, <b>새로 등록</b>에서 새 아이디(예: ${esc(f.loginId)}2)를 만들어 드리세요. 입력해 둔 재정 기록은 그대로 남습니다.</div>` : ''}
+        <div data-list>${listHtml()}</div>${footer()}`;
+      bind();
+    }
+    function listHtml() {
+      const body = rows.length ? rows.sort((a, b) => (b.active !== false) - (a.active !== false) || String(a.name).localeCompare(String(b.name), 'ko')).map(r => `<tr class="${r.active === false ? 'gone' : ''}">
+          <td>${esc(r.name || '')}</td><td>${r.login === 'id' ? '아이디' : '구글'}</td><td class="left">${esc(r.login === 'id' ? r.loginId : r.id)}</td>
+          <td>${esc((GJ_ROLE[r.gyojeok || ''] || '없음').split(' ')[0])}</td><td>${esc((FIN_ROLE[r.finance || ''] || '없음').split(' ')[0])}</td>
+          <td>${r.active === false ? '중지' : '사용'}</td><td><button class="fb fb-gray fb-sm" data-edit="${esc(r.id)}">수정</button></td></tr>`).join('')
+        : '<tr><td colspan="7" class="fin-empty">아직 등록한 사용자가 없습니다.</td></tr>';
+      return `<table class="fin-list"><thead><tr><th>이름</th><th>로그인</th><th>구글 이메일 / 아이디</th><th>교적</th><th>재정</th><th>사용</th><th>수정</th></tr></thead><tbody>${body}</tbody></table>
+        ${legacy.length ? `<h3 class="fin-sub">예전 방식으로 등록한 재정 권한 ${legacy.length}명</h3>
+          <div class="fin-note">예전 ‘재정 권한 관리’에 넣은 분들입니다. 지금도 그대로 들어올 수 있습니다. [새 방식으로 옮기기]를 누르면 위 목록으로 옮겨집니다.</div>
+          <table class="fin-list"><tbody>${legacy.map(r => `<tr class="${r.active === false ? 'gone' : ''}"><td>${esc(r.name || '')}</td><td class="left">${esc(r.id)}</td><td>${esc(roleName(r.role))}</td><td>${r.active === false ? '중지' : '사용'}</td></tr>`).join('')}</tbody></table>
+          <div class="fin-actions"><button class="fb fb-blue" data-movelegacy>새 방식으로 옮기기</button></div>` : ''}`;
+    }
+    function readForm() {
+      const v = s => $(s, m) ? $(s, m).value.trim() : '';
+      if (!f.id) {
+        f.name = v('[data-who]') || f.name;
+        if ($('[data-email]', m)) f.email = v('[data-email]').toLowerCase();
+        if ($('[data-lid]', m)) f.loginId = v('[data-lid]');
+        if ($('[data-pw]', m)) f.pw = v('[data-pw]');
+      }
+      f.gyojeok = ($('input[name=fgj]:checked', m) || {}).value || '';
+      f.finance = ($('input[name=ffin]:checked', m) || {}).value || '';
+      f.active = $('[data-active]', m).checked;
+    }
+    function bind() {
+      const who = $('[data-who]', m);
+      if (!f.id) who.addEventListener('input', () => {
+        f.memberId = '';
+        const list = findPeople(who.value).filter(p => p.kind === 'm').slice(0, 8);
+        $('[data-wholist]', m).innerHTML = list.map((p, i) => `<button class="fb fb-gray fb-sm" data-pick="${i}" style="margin:4px 4px 0 0">${esc(p.name)}${p.shownId ? ' (' + esc(p.shownId) + ')' : ''}${p.headName && p.headName !== p.name ? ' · 세대주 ' + esc(p.headName) : ''}</button>`).join('');
+        $$('[data-pick]', m).forEach(b => b.addEventListener('click', () => {
+          const p = list[Number(b.dataset.pick)]; readForm();
+          f.name = p.name; f.memberId = p.id; if (!f.loginId) f.loginId = p.name; draw();
+        }));
+      });
+      $$('input[name=flogin]', m).forEach(r => r.addEventListener('change', () => { readForm(); f.login = r.value; if (f.login === 'id' && !f.pw) f.pw = newPw(); draw(); }));
+      $('[data-genpw]', m)?.addEventListener('click', () => { $('[data-pw]', m).value = newPw(); });
+      $('[data-new]', m)?.addEventListener('click', () => { Object.assign(f, { id: '', name: '', memberId: '', login: 'id', email: '', loginId: '', pw: newPw(), gyojeok: '', finance: 'clerk', active: true }); draw(); });
+      $('[data-copy]', m)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(made.slip); toast('복사했습니다'); } catch (e) { toast('복사하지 못했습니다. 글을 직접 골라 복사해 주세요'); } });
+      $('[data-closeslip]', m)?.addEventListener('click', () => { made = null; draw(); });
+      $$('[data-edit]', m).forEach(b => b.addEventListener('click', () => {
         const r = rows.find(x => x.id === b.dataset.edit);
-        $('[data-email]', m).value = r.id; $('[data-name]', m).value = r.name || '';
-        $(`input[name=frole][value=${r.role === 'manager' ? 'manager' : 'clerk'}]`, m).checked = true;
-        $('[data-active]', m).checked = r.active !== false;
-        window.scrollTo(0, 0);
+        Object.assign(f, { id: r.id, name: r.name || '', memberId: r.memberId || '', login: r.login === 'id' ? 'id' : 'google', email: r.login === 'id' ? '' : r.id, loginId: r.loginId || '', pw: '', gyojeok: r.gyojeok || '', finance: r.finance || '', active: r.active !== false, uid: r.uid || '' });
+        made = null; draw(); window.scrollTo(0, 0);
       }));
-    };
-    $('[data-save]', m).addEventListener('click', async () => {
-      const email = $('[data-email]', m).value.trim().toLowerCase();
-      const name = $('[data-name]', m).value.trim();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) { toast('구글 이메일과 이름을 정확히 넣어 주세요'); return; }
-      const role = $('input[name=frole]:checked', m).value;
-      const active = $('[data-active]', m).checked;
+      $('[data-movelegacy]', m)?.addEventListener('click', async () => {
+        if (!confirm(`예전 재정 권한 ${legacy.length}명을 새 방식으로 옮깁니다. 계속할까요?`)) return;
+        const { F, db } = await fs();
+        busy(true);
+        try {
+          for (const r of legacy) {
+            const have = rows.find(x => x.id === r.id);
+            await FB.saveAppUser(r.id, { name: r.name || (have && have.name) || r.id, gyojeok: have ? have.gyojeok : '', finance: r.role === 'manager' ? 'manager' : 'clerk', active: r.active !== false, memberId: have ? have.memberId : '' });
+            await F.deleteDoc(F.doc(db, 'financeRoles', r.id));
+          }
+          toast('옮겼습니다'); await load();
+        } catch (e) { toast(denied(e) ? '옮기지 못했습니다 (보안 규칙의 appUsers 묶음을 먼저 게시해 주세요)' : e.message); }
+        finally { busy(false); }
+      });
+      $('[data-save]', m).addEventListener('click', save);
+    }
+    async function save() {
+      readForm();
+      if (!f.name) return toast('교인 이름을 넣어 주세요');
+      if (f.active && !f.gyojeok && !f.finance) return toast('교적 권한이나 재정 권한 중 하나는 골라 주세요');
       busy(true);
       try {
-        await F.setDoc(F.doc(db, 'financeRoles', email), { name, role, active, updatedAt: nowIso(), updatedBy: FS.email });
-        toast('저장했습니다');
-        $('[data-email]', m).value = ''; $('[data-name]', m).value = '';
-        await draw();
-      } catch (e) { toast(denied(e) ? '저장할 수 없습니다 (financeRoles 보안 규칙 확인)' : e.message); }
+        if (f.id) {
+          const r = rows.find(x => x.id === f.id) || {};
+          await FB.saveAppUser(f.id, { ...r, name: f.name, gyojeok: f.gyojeok, finance: f.finance, active: f.active });
+          toast('저장했습니다');
+        } else if (f.login === 'google') {
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) { toast('구글 이메일을 정확히 넣어 주세요'); return; }
+          if (FB.isIdEmail(f.email)) { toast('이 주소는 쓸 수 없습니다'); return; }
+          if (rows.some(x => x.id === f.email)) { toast('이미 등록된 이메일입니다. 목록에서 [수정]을 눌러 주세요'); return; }
+          await FB.saveAppUser(f.email, { name: f.name, memberId: f.memberId, gyojeok: f.gyojeok, finance: f.finance, active: f.active });
+          toast('저장했습니다. 그분이 그 구글 계정으로 로그인하면 됩니다');
+        } else {
+          if (!f.loginId) { toast('아이디를 정해 주세요'); return; }
+          if (f.pw.length < 6) { toast('처음 비밀번호는 6자 이상으로 정해 주세요'); return; }
+          if (rows.some(x => x.id === FB.idEmail(f.loginId))) { toast('이미 있는 아이디입니다. 다른 아이디를 정해 주세요 (예: ' + f.loginId + '2)'); return; }
+          const u = await FB.createIdUser(f.loginId, f.pw);
+          await FB.saveAppUser(u.email, { name: f.name, memberId: f.memberId, loginId: u.loginId, uid: u.uid, gyojeok: f.gyojeok, finance: f.finance, active: f.active });
+          const what = [f.gyojeok ? '교적' : '', f.finance ? '재정' : ''].filter(Boolean).join('·');
+          made = { name: f.name, slip: `[${O.churchName} 교적·재정 관리]\n주소: ${appUrl}\n아이디: ${u.loginId}\n처음 비밀번호: ${f.pw}\n쓸 수 있는 것: ${what}\n\n주소를 열고 ‘아이디로 로그인’에 넣으세요. 들어간 뒤 ‘비밀번호 바꾸기’에서 비밀번호를 꼭 바꿔 주세요.` };
+        }
+        Object.assign(f, { id: '', name: '', memberId: '', email: '', loginId: '', pw: f.login === 'id' ? newPw() : '', gyojeok: '', finance: 'clerk', active: true });
+        await load(true);
+      } catch (e) { toast(denied(e) ? '저장할 수 없습니다. 보안 규칙의 appUsers 묶음을 먼저 게시해 주세요' : e.message); }
+      finally { busy(false); }
+    }
+    async function load(keep) {
+      try { rows = await FB.listAppUsers(); }
+      catch (e) { rows = []; if (!keep) toast(denied(e) ? '사용자 목록을 읽을 수 없습니다. 보안 규칙의 appUsers 묶음을 먼저 게시해 주세요' : e.message); }
+      try { const { F, db } = await fs(); legacy = (await F.getDocs(F.collection(db, 'financeRoles'))).docs.map(d => ({ ...d.data(), id: d.id })); }
+      catch (e) { legacy = []; }
+      draw();
+    }
+    if (!f.pw) f.pw = newPw();
+    m.innerHTML = `${title('사용자 권한 관리')}<div class="fin-panel">불러오는 중…</div>`;
+    load();
+  }
+
+  /* ---------- 비밀번호 바꾸기 (아이디로 들어온 분) ---------- */
+  function viewPassword(m) {
+    m.innerHTML = `${title('비밀번호 바꾸기')}
+      <table class="fin-form">
+        <tr><th>지금 비밀번호</th><td><input class="fi" type="password" data-old autocomplete="current-password"></td></tr>
+        <tr><th>새 비밀번호 (6자 이상)</th><td><input class="fi" type="password" data-n1 autocomplete="new-password"></td></tr>
+        <tr><th>새 비밀번호 한 번 더</th><td><input class="fi" type="password" data-n2 autocomplete="new-password"></td></tr>
+      </table>
+      <div class="fin-actions"><button class="fb fb-blue fb-big" data-save>바꾸기</button></div>${footer()}`;
+    $('[data-save]', m).addEventListener('click', async () => {
+      const o = $('[data-old]', m).value, a = $('[data-n1]', m).value, b = $('[data-n2]', m).value;
+      if (a !== b) return toast('새 비밀번호가 서로 다릅니다');
+      if (a.length < 6) return toast('새 비밀번호는 6자 이상으로 정해 주세요');
+      busy(true);
+      try { await O.fb.changeIdPassword(o, a); toast('비밀번호를 바꿨습니다'); $$('input', m).forEach(i => { i.value = ''; }); }
+      catch (e) { toast(e.message); }
       finally { busy(false); }
     });
-    draw();
   }
 
   /* ---------- 보안 점검: 교적 원본이 정말 막혀 있는지 직접 읽어 봄 ---------- */

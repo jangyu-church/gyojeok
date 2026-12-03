@@ -2404,7 +2404,8 @@
       <div class="card fieldset me-card" style="margin-bottom:16px">
         <div class="legend">${icon('users')} ${esc(S.me.name)} <span class="badge">${ROLES[S.me.role] || ''}</span></div>
         <div class="btn-row">
-          ${FIRE ? `<div class="tip" style="flex-basis:100%">${esc(S.me.email || '')} 구글 계정으로 로그인됨</div>` : `<button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>`}
+          ${FIRE ? (window.GyojeokFB.isIdLogin() ? `<div class="tip" style="flex-basis:100%">아이디 ${esc(window.GyojeokFB.idOf(S.me.email || ''))} 로 로그인됨</div><button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>`
+            : `<div class="tip" style="flex-basis:100%">${esc(S.me.email || '')} 구글 계정으로 로그인됨</div>`) : `<button class="btn soft" data-pw>${icon('edit')} 비밀번호 변경</button>`}
           ${isAdmin() ? `<button class="btn soft" data-users>${icon('users')} 사용자 관리</button>` : ''}
         </div>
       </div>
@@ -2482,7 +2483,8 @@
       </div>
       <p class="tip" style="text-align:center;margin-top:24px">교적부 · 데이터는 교회 구글 시트에만 저장됩니다</p>`;
     $('[data-pw]', v)?.addEventListener('click', openPassword);
-    $('[data-users]', v)?.addEventListener('click', openUsers);
+    // 파이어베이스: 교적·재정 권한을 한 화면(재정 → 사용자 권한 관리)에서
+    $('[data-users]', v)?.addEventListener('click', () => { if (FIRE) { try { localStorage.setItem('gj_fin_view', JSON.stringify('roles')); } catch (e) { /* 무시 */ } openFinance(S.me); } else openUsers(); });
     $$('[data-theme-pick]', v).forEach(bt => bt.addEventListener('click', () => {
       store.set('gj_theme', bt.dataset.themePick); applyTheme(bt.dataset.themePick); renderView();
     }));
@@ -2843,7 +2845,7 @@
       body: `<form class="form" id="pwForm">
         <div class="card fieldset">
           <div class="field"><label>지금 비밀번호</label><input class="input" type="password" name="old" autocomplete="current-password" required></div>
-          <div class="field"><label>새 비밀번호 (4자 이상)</label><input class="input" type="password" name="n1" autocomplete="new-password" required></div>
+          <div class="field"><label>새 비밀번호 (${FIRE ? 6 : 4}자 이상)</label><input class="input" type="password" name="n1" autocomplete="new-password" required></div>
           <div class="field"><label>새 비밀번호 한 번 더</label><input class="input" type="password" name="n2" autocomplete="new-password" required></div>
         </div>
         <div class="form-actions"><button type="submit" class="btn primary">${icon('check')} 바꾸기</button></div>
@@ -2853,7 +2855,7 @@
         f.addEventListener('submit', async e => {
           e.preventDefault();
           if (f.n1.value !== f.n2.value) { toast('새 비밀번호가 서로 다릅니다'); return; }
-          if (f.n1.value.length < 4) { toast('새 비밀번호는 4자 이상으로 정해 주세요'); return; }
+          if (f.n1.value.length < (FIRE ? 6 : 4)) { toast(`새 비밀번호는 ${FIRE ? 6 : 4}자 이상으로 정해 주세요`); return; }
           await run(() => API.call('changePassword', { oldPassword: f.old.value, newPassword: f.n1.value }), '비밀번호를 바꿨습니다');
           closeSheet();
         });
@@ -2919,10 +2921,25 @@
           <div class="logo">${icon('users')}</div>
           <h1>${esc(CFG.CHURCH_NAME || '교적·재정 관리')}</h1>
           <p class="login-sub">교적·재정 관리</p>
-          <p>교회에서 허락한 구글 계정으로 들어갑니다<br><span class="tip">교역자는 교적과 재정, 재정부는 재정만 열립니다</span></p>
+          <p>담임목사님께 받은 아이디 또는 구글 계정으로 들어갑니다<br><span class="tip">교역자는 교적과 재정, 재정부는 재정만 열립니다</span></p>
           <div class="err">${esc(msg)}</div>
-          <button class="btn primary block google-btn" data-google><span class="g">G</span> Google 계정으로 로그인</button>
+          <form data-idform autocomplete="on">
+            <input class="input" name="lid" placeholder="아이디 (예: 김재원)" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(store.get('gj_lid') || '')}">
+            <input class="input" type="password" name="pw" placeholder="비밀번호" autocomplete="current-password">
+            <button class="btn primary block" type="submit">아이디로 로그인</button>
+          </form>
+          <div class="tip" style="margin:14px 0 8px;text-align:center">또는</div>
+          <button class="btn block google-btn" data-google><span class="g">G</span> Google 계정으로 로그인</button>
+          <div class="tip" style="margin-top:10px">한 번 로그인하면 이 기기에서는 다음부터 바로 들어가집니다. 여럿이 쓰는 컴퓨터에서는 다 쓰고 꼭 로그아웃하세요.</div>
         </div></div>`;
+      const idf = $('[data-idform]');
+      idf.addEventListener('submit', async e => {
+        e.preventDefault();
+        busy(true);
+        try { await window.GyojeokFB.signInId(idf.lid.value, idf.pw.value); store.set('gj_lid', idf.lid.value.trim()); await load(); }
+        catch (err) { $('.err').textContent = err.message; }
+        finally { busy(false); }
+      });
       $('[data-google]').addEventListener('click', async () => {
         busy(true);
         try { await window.GyojeokFB.signIn(); await load(); }

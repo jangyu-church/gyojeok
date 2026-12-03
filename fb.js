@@ -17,6 +17,8 @@
  *   financeRoles/{이메일}        재정 권한 (재정부장 manager / 회계 clerk) — 담임목사만 관리
  *   financeDirectory/{memberId}  재정용 교인 명단: 이름·세대·세대주 이름·관계·기존 ID·active (교적 저장 때 자동 갱신)
  *   finance/**                   재정 기록 (finance.js)
+ *   appUsers/{로그인 이메일}      사용자 권한 (담임목사만 관리): 교적(staff·viewer) · 재정(clerk·manager) · 사용 여부
+ *                                아이디·비밀번호로 들어오는 분은 '아이디'를 아래 ID_DOMAIN 의 내부 이메일로 바꿔 씀
  */
 (() => {
   'use strict';
@@ -55,9 +57,96 @@
   const clean = o => { const r = {}; Object.keys(o || {}).forEach(k => { if (o[k] !== undefined && k !== 'ownerName') r[k] = o[k] == null ? '' : o[k]; }); return r; };
   const mail = () => (auth.currentUser && auth.currentUser.email || '').toLowerCase();
 
+  /* ---------- 아이디·비밀번호 로그인 ----------
+   * 아이디(한글 이름도 됨)를 UTF-8 16진수로 바꿔 내부 이메일을 만듭니다.  예) 김재원 → u ea b9 80 … @id.jangyujungang.github.io
+   * 이 주소로는 메일이 가지 않습니다. 보안 규칙은 이 꼴의 주소 + appUsers 문서의 uid 가 맞아야 통과시킵니다. */
+  const ID_DOMAIN = 'id.jangyujungang.github.io';
+  const normId = id => String(id || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
+  const idEmail = id => 'u' + Array.from(new TextEncoder().encode(normId(id))).map(b => b.toString(16).padStart(2, '0')).join('') + '@' + ID_DOMAIN;
+  const isIdEmail = e => String(e || '').toLowerCase().endsWith('@' + ID_DOMAIN);
+  const idOf = e => { const h = String(e || '').split('@')[0].slice(1); try { return new TextDecoder().decode(new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)))); } catch (x) { return ''; } };
+  function checkId(id) {
+    const n = normId(id);
+    if (!n) throw new Error('아이디를 적어 주세요.');
+    if (new TextEncoder().encode(n).length > 30) throw new Error('아이디가 너무 깁니다. (한글 10자, 영문 30자까지)');
+    return n;
+  }
+  function pwError(e) {
+    const c = (e && e.code) || '';
+    if (c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found') || c.includes('invalid-email')) return new Error('아이디 또는 비밀번호가 맞지 않습니다.');
+    if (c.includes('too-many-requests')) return new Error('여러 번 틀려서 잠시 막혔습니다. 몇 분 뒤에 다시 해 주세요.');
+    if (c.includes('operation-not-allowed')) return new Error('아이디·비밀번호 로그인이 아직 켜져 있지 않습니다. (파이어베이스 콘솔 → Authentication → 로그인 방법 → 이메일/비밀번호 사용 설정)');
+    if (c.includes('email-already-in-use')) return new Error('이미 만든 아이디입니다. 다른 아이디를 정해 주세요. (예: 김재원2)');
+    if (c.includes('weak-password')) return new Error('비밀번호는 6자 이상으로 정해 주세요.');
+    if (c.includes('requires-recent-login')) return new Error('보안을 위해 다시 로그인한 뒤 바꿔 주세요.');
+    return friendly(e);
+  }
+  async function signInId(id, password) {
+    await load();
+    const n = checkId(id);
+    if (!password) throw new Error('비밀번호를 넣어 주세요.');
+    try { await F.signInWithEmailAndPassword(auth, idEmail(n), password); }
+    catch (e) { throw pwError(e); }
+  }
+  // 담임목사가 다른 분의 아이디를 만듦: 보조 앱으로 만들어서 지금 로그인(담임목사)은 그대로 둠
+  async function createIdUser(id, password) {
+    await load();
+    const n = checkId(id);
+    if (String(password || '').length < 6) throw new Error('처음 비밀번호는 6자 이상으로 정해 주세요.');
+    const name = 'maker-' + Date.now();
+    const app2 = F.initializeApp(CFG.FIREBASE, name), auth2 = F.getAuth(app2);
+    try {
+      try { await F.setPersistence(auth2, F.inMemoryPersistence); } catch (e) { /* 무시 */ }
+      const cred = await F.createUserWithEmailAndPassword(auth2, idEmail(n), password);
+      return { uid: cred.user.uid, email: idEmail(n), loginId: n };
+    } catch (e) { throw pwError(e); }
+    finally { try { await F.signOut(auth2); } catch (e) { /* 무시 */ } try { await F.deleteApp(app2); } catch (e) { /* 무시 */ } }
+  }
+  async function changeIdPassword(oldPw, newPw) {
+    await load();
+    const u = auth.currentUser;
+    if (!u || !isIdEmail(u.email)) throw new Error('구글 계정으로 로그인하셨습니다. 비밀번호는 구글에서 바꿉니다.');
+    if (String(newPw || '').length < 6) throw new Error('새 비밀번호는 6자 이상으로 정해 주세요.');
+    try {
+      await F.reauthenticateWithCredential(u, F.EmailAuthProvider.credential(u.email, oldPw));
+      await F.updatePassword(u, newPw);
+    } catch (e) { throw pwError(e); }
+  }
+
+  /* ---------- 사용자 권한 (appUsers) ---------- */
+  const auRef = email => F.doc(db, 'appUsers', String(email).toLowerCase());
+  let myAU;                                   // undefined: 아직 안 읽음 / null: 없음
+  async function appUser() {
+    if (myAU !== undefined) return myAU;
+    try {
+      const d = await F.getDoc(auRef(mail()));
+      const r = d.exists() ? d.data() : null;
+      myAU = r && r.active !== false && r.active !== '0' ? r : null;
+    } catch (e) { myAU = null; }
+    return myAU;
+  }
+  async function listAppUsers() {
+    await load();
+    const snap = await F.getDocs(F.collection(db, 'appUsers')).catch(e => { throw friendly(e); });
+    return snap.docs.map(d => ({ ...d.data(), id: d.id, loginId: d.data().loginId || (isIdEmail(d.id) ? idOf(d.id) : '') }));
+  }
+  async function saveAppUser(email, row) {
+    await load();
+    const data = {
+      name: String(row.name || '').trim(), memberId: String(row.memberId || ''), login: isIdEmail(email) ? 'id' : 'google',
+      loginId: isIdEmail(email) ? (row.loginId || idOf(email)) : '', uid: String(row.uid || ''),
+      gyojeok: ['staff', 'viewer'].includes(row.gyojeok) ? row.gyojeok : '',
+      finance: ['clerk', 'manager'].includes(row.finance) ? row.finance : '',
+      active: row.active !== false, updatedAt: now(), updatedBy: mail()
+    };
+    if (!data.name) throw new Error('이름을 적어 주세요.');
+    await F.setDoc(auRef(email), data).catch(e => { throw friendly(e); });
+    return { ...data, id: String(email).toLowerCase() };
+  }
+
   function friendly(e) {
     const c = (e && e.code) || '';
-    if (c.includes('permission-denied')) return new Error('이 구글 계정은 교적·재정 관리를 쓸 수 있도록 허락되어 있지 않습니다. (교역자는 보안 규칙의 이메일 목록에, 재정부는 담임목사가 ‘재정 권한 관리’에 등록해야 합니다)');
+    if (c.includes('permission-denied')) return new Error('이 계정은 교적·재정 관리를 쓸 수 있도록 허락되어 있지 않습니다. 담임목사님께 ‘사용자 권한 관리’에 등록해 달라고 말씀해 주세요.');
     if (c.includes('unavailable')) return new Error('인터넷 연결을 확인해 주세요.');
     if (c.includes('unauthorized-domain')) return new Error('이 주소는 파이어베이스 로그인 허용 도메인에 없습니다. (Authentication → 설정 → 승인된 도메인)');
     if (c.includes('popup-closed') || c.includes('cancelled-popup')) return new Error('로그인 창이 닫혔습니다. 다시 눌러 주세요.');
@@ -90,7 +179,7 @@
     }
   }
 
-  async function signOut() { await load(); me = null; sheetsToken = null; await F.signOut(auth); }
+  async function signOut() { await load(); me = null; myAU = undefined; sheetsToken = null; await F.signOut(auth); }
 
   // 내 이름·권한 정하기. 담임(관리자)은 처음 들어온 허락된 계정이 등록합니다.
   async function whoami() {
@@ -100,6 +189,8 @@
     if (!owner.exists()) return { email, needsSetup: true };
     const o = owner.data();
     if ((o.email || '').toLowerCase() === email) return { id: email, email, name: o.name || '담임목사', role: 'admin' };
+    const au = await appUser();
+    if (au && au.gyojeok) return { id: email, email, name: au.name || email, role: au.gyojeok === 'staff' ? 'staff' : 'viewer', idLogin: isIdEmail(email) };
     const s = await F.getDoc(subDoc('staff', email));
     if (!s.exists()) return { id: email, email, name: auth.currentUser.displayName || email, role: 'viewer', unregistered: true };
     const d = s.data();
@@ -124,6 +215,8 @@
 
   // 재정 권한: financeRoles/{내 이메일} (규칙상 자기 문서만 읽을 수 있음)
   async function finRole() {
+    const au = await appUser();
+    if (au && au.finance) return { role: au.finance === 'manager' ? 'manager' : 'clerk', name: au.name || '' };
     try {
       const d = await F.getDoc(F.doc(db, 'financeRoles', mail()));
       if (!d.exists()) return null;
@@ -138,7 +231,7 @@
       // 교적(members)이 규칙에 막힌 계정 → 재정 권한이 있으면 재정만
       const r = await finRole();
       if (!r) throw e;
-      me = { id: mail(), email: mail(), name: r.name || (auth.currentUser.displayName || mail()), role: 'finance', finRole: r.role, financeOnly: true };
+      me = { id: mail(), email: mail(), name: r.name || (auth.currentUser.displayName || (isIdEmail(mail()) ? idOf(mail()) : mail())), role: 'finance', finRole: r.role, financeOnly: true, idLogin: isIdEmail(mail()) };
       return { me };
     }
     if (me.needsSetup) return { me };
@@ -592,12 +685,14 @@
       case 'attendPull': return attendPull(p.settings || {});
       case 'geocode': return null;
       case 'logout': return signOut();
-      case 'changePassword': throw new Error('구글 계정으로 로그인하므로 교적부 비밀번호는 없습니다.');
+      case 'changePassword': return changeIdPassword(p.oldPassword, p.newPassword);
       default: throw new Error('알 수 없는 요청: ' + action);
     }
   }
 
-  window.GyojeokFB = { ready, loginError: () => redirectError, signIn, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
+  window.GyojeokFB = { ready, loginError: () => redirectError, signIn, signInId, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
+    idEmail, isIdEmail, idOf, normId, createIdUser, changeIdPassword, listAppUsers, saveAppUser,
+    isIdLogin: () => !!(auth && auth.currentUser && isIdEmail(auth.currentUser.email)),
     hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email,
     fs: async () => { await load(); return { F, db, email: mail() }; } };   // 재정 화면(finance.js)이 쓰는 통로
 })();
