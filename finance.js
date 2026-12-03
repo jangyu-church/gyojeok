@@ -299,16 +299,16 @@
   function leave() { document.body.classList.remove('fin-mode'); }
   function back() { leave(); O.onBack(); }
   /* 휴대폰: 내역 표는 기본 칸(날짜·항목·이름·금액·수정·삭제)만, [자세히 보기]를 켜면 모두 */
-  const XCOLS = new Set(['No.', '회계년도', '주', 'CODE', '코드', 'ID', '배우자', '입금구분', '지급구분', '비 고', '재정', '구분', '적요']);
-  const NUMCOLS = new Set(['금 액', '금액', '수입', '지출', '잔액']);
-  const ITEMCOLS = new Set(['항 목', '항목', '계정과목']);
+  const XCOLS = new Set(['No.', '회계년도', '주', 'CODE', '코드', 'ID', '배우자', '입금구분', '지급구분', '비 고', '재정', '구분', '적요', '발급번호', '발급자', '기간']);
+  const NUMCOLS = new Set(['금 액', '금액', '수입', '지출', '잔액', '합계']);
+  const ITEMCOLS = new Set(['항 목', '항목', '계정과목', '분류항목']);
   const topNames = () => { const out = new Set(); Object.values(st.years || {}).forEach(y => ((y && y.items) || []).forEach(it => { if (!it.level) out.add(it.name); })); return out; };
   const showAll = () => ls.get('gj_fin_showall', false) === true;
   function slimTable(t) {
     if (t.dataset.slim) return;
     t.dataset.slim = '1';
     const ths = [...t.querySelectorAll('thead th')], hs = ths.map(th => th.dataset.keep ? '#' + th.textContent.trim() : th.textContent.trim());
-    const kind = h => h[0] === '#' ? 'c-txt' : XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
+    const kind = h => h[0] === '#' ? 'c-txt' : XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : h === '건수' ? 'c-cnt' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
     const tops = topNames();
     t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => {
       if (i >= hs.length) return;
@@ -319,6 +319,7 @@
       if (k === 'c-item') { const sp = v.indexOf(' '); if (sp > 0 && tops.has(v.slice(0, sp))) c.innerHTML = `<span class="fd-long">${esc(v)}</span><span class="fd-short">${esc(v.slice(sp + 1))}</span>`; }
       if (k !== 'c-ico' && v) c.title = v;
     }));
+    if (t.dataset.nobar) return;
     const bar = document.createElement('label');
     bar.className = 'fin-slimbar';
     bar.innerHTML = `<input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(코드·구분·비고 등 모든 칸)</small>`;
@@ -1792,11 +1793,12 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
             <label class="fin-chk" title="교인이 아닌 분: 무아이디(0번)로 적힌 기록을 이름으로 모음"><input type="radio" name="fscope" value="noid" ${f.scope === 'noid' ? 'checked' : ''}>보류(무ID)</label>
             <button class="fb fb-blue" data-reset>헌금인 초기화</button>
             <div class="fin-pop" data-pop hidden></div></td>
-          <th>신앙세대주ID</th><td><input class="fi fi-gray" readonly style="width:80px" value="${esc(head ? (head.legacyId || '') : '0')}"> ${head ? esc(head.name) : ''}</td></tr>
-        <tr><th>비고</th><td colspan="5"><input class="fi" data-memo style="width:100%;max-width:560px" value="${esc(f.memo)}" placeholder="증명서 비고란에 들어갑니다 (예: 연말정산용)"></td></tr>
-        <tr><th>재정선택구분</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fbooks" value="all" ${f.allBooks ? 'checked' : ''}>모든재정</label> <label class="fin-chk"><input type="radio" name="fbooks" value="one" ${f.allBooks ? '' : 'checked'}>선택재정만 (${esc(bookName(st.book))})</label></td>
+          <th>신앙세대주ID</th><td class="fam-head"><input class="fi fi-gray" readonly style="width:80px" value="${esc(head ? (head.legacyId || '') : '0')}"> ${head ? esc(head.name) : ''}</td></tr>
+        <tr class="fam-optbtn"><td colspan="6"><button type="button" class="fin-optbtn" data-famopt><span>⚙ 증명서·인쇄 설정</span><small data-famsum></small><i>▾</i></button></td></tr>
+        <tr class="fam-opt"><th>비고</th><td colspan="5"><input class="fi" data-memo style="width:100%;max-width:560px" value="${esc(f.memo)}" placeholder="증명서 비고란에 들어갑니다 (예: 연말정산용)"></td></tr>
+        <tr class="fam-opt"><th>재정선택구분</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fbooks" value="all" ${f.allBooks ? 'checked' : ''}>모든재정</label> <label class="fin-chk"><input type="radio" name="fbooks" value="one" ${f.allBooks ? '' : 'checked'}>선택재정만 (${esc(bookName(st.book))})</label></td>
           <th>기부금납입증명서 :</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fkind" value="family" ${f.kind === 'family' ? 'checked' : ''}>가족포함</label> <label class="fin-chk"><input type="radio" name="fkind" value="self" ${f.kind === 'self' ? 'checked' : ''}>개인</label> <label class="fin-chk"><input type="radio" name="fkind" value="spouse" ${f.kind === 'spouse' ? 'checked' : ''}>배우자포함</label></td></tr>
-        <tr><th>인쇄조건</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fprint" value="normal" ${f.print === 'normal' ? 'checked' : ''}>일반</label> <label class="fin-chk"><input type="radio" name="fprint" value="monthly" ${f.print === 'monthly' ? 'checked' : ''}>년간월별</label></td>
+        <tr class="fam-opt"><th>인쇄조건</th><td colspan="2"><label class="fin-chk"><input type="radio" name="fprint" value="normal" ${f.print === 'normal' ? 'checked' : ''}>일반</label> <label class="fin-chk"><input type="radio" name="fprint" value="monthly" ${f.print === 'monthly' ? 'checked' : ''}>년간월별</label></td>
           <td colspan="3"><span class="fin-lbl">헌금 내역 정렬</span><select class="fi" data-sort><option value="date" ${f.sort === 'date' ? 'selected' : ''}>날짜순</option><option value="item" ${f.sort === 'item' ? 'selected' : ''}>항목순</option></select>
             <span class="fin-lbl">기부금 발급내역 정렬</span> <select class="fi" data-rsort><option value="no" ${f.rsort === 'no' ? 'selected' : ''}>발급번호</option><option value="name" ${f.rsort === 'name' ? 'selected' : ''}>이름</option><option value="date" ${f.rsort === 'date' ? 'selected' : ''}>발급일</option></select>
             <button class="fb fb-gray" data-rsortgo>정렬</button> <label class="fin-chk">폐기제외 <input type="checkbox" data-hidevoid ${f.hideVoid ? 'checked' : ''}></label></td></tr>
@@ -1808,6 +1810,13 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <div data-detail></div>
       <h3 class="fin-sub">기부금 발급내역</h3><div data-rec></div>${footer()}`;
     const el = x => $(x, m);
+    const famSum = () => {
+      const k = $('input[name=fkind]:checked', m), b = $('input[name=fbooks]:checked', m), pr = $('input[name=fprint]:checked', m);
+      el('[data-famsum]').textContent = [k && { family: '가족포함', self: '개인', spouse: '배우자포함' }[k.value], b && (b.value === 'all' ? '모든재정' : bookName(st.book)), pr && (pr.value === 'monthly' ? '년간월별' : '일반')].filter(Boolean).join(' · ');
+    };
+    famSum();
+    $$('.fam-opt input', m).forEach(x => x.addEventListener('change', famSum));
+    el('[data-famopt]').addEventListener('click', () => el('.fin-fam').classList.toggle('opt-open'));
     const readForm = () => {
       f.fy = Number(el('[data-fy]').value); f.short = el('[data-short]').value;
       f.memo = el('[data-memo]').value.trim();
@@ -1866,7 +1875,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       list.forEach(e => { const k = e.book + '|' + e.code; const x = g.get(k) || { book: e.book, code: e.code, name: pathOf(e), n: 0, sum: 0 }; x.n++; x.sum += Number(e.amount) || 0; g.set(k, x); });
       const gs = [...g.values()].sort((a, b) => (a.book + a.code).localeCompare(b.book + b.code));
       const total = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
-      el('[data-sum]').innerHTML = gs.length ? `<table class="fin-list"><thead><tr>${f.allBooks ? '<th>재정</th>' : ''}<th>코드</th><th>분류항목</th><th>건수</th><th>합계</th></tr></thead><tbody>
+      el('[data-sum]').innerHTML = gs.length ? `<table class="fin-list fin-entries" data-nobar="1"><thead><tr>${f.allBooks ? '<th>재정</th>' : ''}<th>코드</th><th>분류항목</th><th>건수</th><th>합계</th></tr></thead><tbody>
         ${gs.map(x => `<tr>${f.allBooks ? `<td>${esc(bookName(x.book))}</td>` : ''}<td>${esc(x.code)}</td><td class="left">${esc(x.name)}</td><td>${x.n}</td><td class="num">${won(x.sum)}</td></tr>`).join('')}
         <tr class="total">${f.allBooks ? '<td></td>' : ''}<td></td><td class="left">합 계</td><td>${list.length}</td><td class="num">${won(total)}</td></tr></tbody></table>`
         : `<div class="fin-panel">${f.who ? '이 기간에 헌금 기록이 없습니다. 이름만 적힌 기록이 있는지 [무ID검색]으로 확인해 보세요.' : '헌금인을 고르고 [검색]을 눌러 주세요.'}</div>`;
@@ -1896,7 +1905,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const drawNoId = () => {
       const box = el('[data-detail]');
       const html = `<h3 class="fin-sub">무ID 헌금 내역 — ‘${esc(f.noIdName)}’ (${f.noId.length}건)</h3>
-        ${f.noId.length ? `<table class="fin-list"><thead><tr><th><input type="checkbox" data-allx checked></th>${f.allBooks ? '<th>재정</th>' : ''}<th>날짜</th><th>항 목</th><th>이름(글자)</th><th>금 액</th><th>비 고</th></tr></thead><tbody>
+        ${f.noId.length ? `<table class="fin-list fin-entries" data-nobar="1"><thead><tr><th><input type="checkbox" data-allx checked></th>${f.allBooks ? '<th>재정</th>' : ''}<th>날짜</th><th>항 목</th><th>이름(글자)</th><th>금 액</th><th>비 고</th></tr></thead><tbody>
         ${f.noId.map((e, i) => `<tr><td><input type="checkbox" data-x="${i}" checked></td>${f.allBooks ? `<td>${esc(bookName(e.book))}</td>` : ''}<td>${compact(e.date)}</td><td class="left">${esc(pathOf(e))}</td><td>${esc(e.nameText)}</td><td class="num">${won(e.amount)}</td><td class="left">${esc(e.memo || '')}</td></tr>`).join('')}</tbody></table>
         <div class="fin-actions">${f.who && f.who.kind !== 't' ? `<button class="fb fb-blue" data-link>체크한 기록을 ${esc(f.who.name)} (ID ${esc(f.who.shownId || '-')}) 님께 연결</button>` : '<span class="fin-hint">교인으로 등록된 분을 위(교인)에서 고르면, 체크한 0번 기록을 그분 ID로 바꿀 수 있습니다.</span>'}</div>` : '<div class="fin-panel">이름만 적힌 기록이 없습니다.</div>'}`;
       box.innerHTML = html;
@@ -1958,7 +1967,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       let rs = await loadReceipts().catch(() => []);
       if (f.hideVoid) rs = rs.filter(r => !r.voided);
       rs.sort((a, b) => f.rsort === 'name' ? String(a.name).localeCompare(String(b.name), 'ko') : f.rsort === 'date' ? String(b.issuedAt).localeCompare(String(a.issuedAt)) : String(b.no).localeCompare(String(a.no)));
-      el('[data-rec]').innerHTML = rs.length ? `<table class="fin-list"><thead><tr><th>발급번호</th><th>이름</th><th>구분</th><th>기간</th><th>금액</th><th>발급일</th><th>발급자</th><th>폐기</th></tr></thead><tbody>
+      el('[data-rec]').innerHTML = rs.length ? `<table class="fin-list fin-entries" data-nobar="1"><thead><tr><th>발급번호</th><th>이름</th><th>구분</th><th>기간</th><th>금액</th><th>발급일</th><th>발급자</th><th>폐기</th></tr></thead><tbody>
         ${rs.map(r => `<tr class="${r.voided ? 'gone' : ''}"><td>${esc(r.no)}</td><td>${esc(r.name)}</td><td>${esc(r.scopeLabel || '')}</td><td>${compact(r.from)}~${compact(r.to)}</td><td class="num">${won(r.amount)}</td><td>${esc(String(r.issuedAt || '').slice(0, 10))}</td><td>${esc(r.by || '')}</td>
           <td>${r.voided ? '폐기됨' : (canManage() ? `<button class="fb fb-gray fb-sm" data-void="${esc(r.id)}">폐기</button>` : '')}</td></tr>`).join('')}</tbody></table>`
         : '<div class="fin-panel">발급한 증명서가 없습니다.</div>';
