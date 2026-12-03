@@ -446,7 +446,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     catch (e) { m.innerHTML = `${title('수입헌금기록')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
     const unitTxt = u => u === 1 ? '₩0' : u === 1000 ? '₩1,000' : '₩10,000';
     m.innerHTML = `${title('수입헌금기록')}
-      <div class="fin-note">※ 금액 입력시 키보드입력 R : 숫자*100 , T : 숫자*1000 , Y : 숫자*10000 으로 입력 입니다.</div>
+      <div class="fin-note fin-kbdnote">※ 금액 입력시 키보드입력 R : 숫자*100 , T : 숫자*1000 , Y : 숫자*10000 으로 입력 입니다.</div>
       <table class="fin-form fin-rec">
         <tr><th>기간검색</th>
           <td><input class="fi fi-date" data-from value="${compact(r.from)}"> ~ <input class="fi fi-date" data-to value="${compact(r.to)}"> ${periodHtml()} <button class="fb fb-red" data-search>검색</button></td>
@@ -1463,7 +1463,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const unitTxt = u => u === 1 ? '₩0' : u === 1000 ? '₩1,000' : '₩10,000';
     const outItems = itemsOf(yr, 'out');
     m.innerHTML = `${title('지출기록 및 검색')}
-      <div class="fin-note">※ 금액 입력시 키보드입력 R : 숫자*100 , T : 숫자*1000 , Y : 숫자*10000 으로 입력 입니다. 지출의 ‘주’는 직접 고릅니다.</div>
+      <div class="fin-note fin-kbdnote">※ 금액 입력시 키보드입력 R : 숫자*100 , T : 숫자*1000 , Y : 숫자*10000 으로 입력 입니다. 지출의 ‘주’는 직접 고릅니다.</div>
       ${outItems.length ? '' : `<div class="fin-panel fin-err">${esc(bookName(st.book))}에는 아직 지출 항목이 없습니다. [3.지출항목설정]에서 먼저 넣어 주세요.</div>`}
       <table class="fin-form fin-rec">
         <tr><th>기간검색</th>
