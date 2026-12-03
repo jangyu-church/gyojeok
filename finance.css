@@ -486,3 +486,6 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-guide .fin-gtable th, .fin-guide .fin-gtable td { white-space: normal !important; word-break: keep-all; overflow-wrap: anywhere; text-align: left; padding: 6px 8px; font-size: 13.5px; line-height: 1.5; vertical-align: top; }
   .fin-guide .fin-gtable th:first-child, .fin-guide .fin-gtable td:first-child { width: 30%; font-weight: 700; }
 }
+
+/* 보안 점검 표: 휴대폰에서도 화면 폭에 꽉 차게 */
+@media (max-width: 820px) { .fin-list.fin-sec { display: table; width: 100%; } .fin-sec td:last-child { white-space: nowrap; } }

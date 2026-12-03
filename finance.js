@@ -2681,30 +2681,32 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     $('[data-run]', m).addEventListener('click', async () => {
       const { F, db } = await fs();
       const tests = [
-        ['교인 명단 (members)', () => F.getDocs(F.collection(db, 'members'))],
-        ['교인 한 분 (members/…)', () => F.getDoc(F.doc(db, 'members', 'zz-test'))],
-        ['세대·주소 (households)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'households'))],
-        ['심방 (visits)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'visits'))],
-        ['메모 (notes)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'notes'))],
-        ['교적 설정·관리자 (config)', () => F.getDoc(F.doc(db, 'members', '_gyojeok', 'config', 'owner'))],
+        ['교인 명단 (members)', () => F.getDocs(F.collection(db, 'members')), true],
+        ['교인 한 분 (members/…)', () => F.getDoc(F.doc(db, 'members', 'zz-test')), true],
+        ['세대·주소 (households)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'households')), true],
+        ['심방 (visits)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'visits')), true],
+        ['메모 (notes)', () => F.getDocs(F.collection(db, 'members', '_gyojeok', 'notes')), true],
+        ['교적 설정·관리자 (config)', () => F.getDoc(F.doc(db, 'members', '_gyojeok', 'config', 'owner')), true],
         ['교인 앱 사본 목록 (memberCards)', () => F.getDocs(F.collection(db, 'memberCards'))],
         ['다른 앱 자료 (users)', () => F.getDocs(F.collection(db, 'users'))]
       ];
       const out = $('[data-out]', m);
       out.innerHTML = '<div class="fin-panel">점검 중…</div>';
       const rows = [];
-      let open = 0;
-      for (const [name, fn] of tests) {
+      let open = 0, gyoOpen = 0;
+      for (const [name, fn, gyo] of tests) {
         let ok;
         try { await fn(); ok = false; } catch (e) { ok = denied(e); }
-        if (!ok) open++;
-        rows.push(`<tr><td>${esc(name)}</td><td class="${ok ? 'fin-ok' : 'fin-bad'}">${ok ? '막힘 ✔' : '읽힘 ✘'}</td></tr>`);
+        if (!ok) { if (!fin && gyo) gyoOpen++; else open++; }
+        // 교역자 계정은 교적(members 아래)이 열려 있어야 정상 → 초록 '읽힘 (정상)'
+        const res = ok ? ['fin-ok', '막힘 ✔'] : !fin && gyo ? ['fin-ok', '읽힘 ✔ (정상)'] : ['fin-bad', '읽힘 ✘'];
+        rows.push(`<tr><td>${esc(name)}</td><td class="${res[0]}">${res[1]}</td></tr>`);
       }
       let dirOk = false;
       try { await F.getDocs(F.collection(db, 'financeDirectory')); dirOk = true; } catch (e) { dirOk = false; }
       rows.push(`<tr><td>재정용 교인 명단 (financeDirectory)</td><td class="${dirOk ? 'fin-ok' : 'fin-bad'}">${dirOk ? '읽힘 ✔ (정상)' : '막힘 ✘'}</td></tr>`);
-      out.innerHTML = `<div class="fin-panel ${open && fin ? 'fin-err' : ''}"><b>${open === 0 ? '교적 원본은 모두 막혀 있습니다.' : fin ? `주의: 교적 원본 ${open}곳이 이 계정에 열려 있습니다. 규칙을 확인해 주세요.` : `교역자 계정이라 교적 ${open}곳이 열려 있습니다 (정상).`}</b></div>
-        <table class="fin-list"><thead><tr><th>읽어 본 곳</th><th>결과</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+      out.innerHTML = `<div class="fin-panel ${open ? 'fin-err' : ''}"><b>${fin ? (open === 0 ? '교적 원본은 모두 막혀 있습니다.' : `주의: 교적 원본 ${open}곳이 이 계정에 열려 있습니다. 규칙을 확인해 주세요.`) : open ? `주의: 교역자 계정에도 열리면 안 되는 곳 ${open}곳이 열려 있습니다. 규칙을 확인해 주세요.` : `교역자 계정이라 교적 ${gyoOpen}곳이 열려 있습니다 (정상). 나머지는 막혀 있습니다.`}</b></div>
+        <table class="fin-list fin-sec"><thead><tr><th>읽어 본 곳</th><th>결과</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
     });
   }
 
