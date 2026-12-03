@@ -672,6 +672,20 @@
     return j.data;
   }
 
+  /* ---------- 교회 캘린더 중계 (Apps Script 웹 앱) ----------
+   * 로그인 증표(ID 토큰)를 함께 보내면, 중계가 그 증표로 교적 권한을 확인한 뒤 교회 캘린더를 읽고 씀. */
+  async function calRelay(url, action, payload) {
+    await load();
+    if (!auth.currentUser) throw new Error('로그인이 필요합니다.');
+    const idToken = await auth.currentUser.getIdToken();
+    let r;
+    try { r = await fetch(url, { method: 'POST', body: JSON.stringify({ ...(payload || {}), action, idToken }) }); }
+    catch (e) { throw new Error('교회 캘린더 중계에 연결하지 못했습니다. (주소·배포 설정 확인)'); }
+    let j; try { j = await r.json(); } catch (e) { throw new Error('교회 캘린더 중계의 답을 읽지 못했습니다. (웹 앱 액세스: 모든 사용자 로 배포했는지 확인)'); }
+    if (!j.ok) throw new Error(j.error || '교회 캘린더 중계 오류');
+    return j.data;
+  }
+
   /* ---------- 앱이 부르는 창구 ---------- */
   async function call(action, p = {}) {
     await load();
@@ -691,7 +705,7 @@
   }
 
   window.GyojeokFB = { ready, loginError: () => redirectError, signIn, signInId, signOut, claimOwner, call, migrate, legacy, buildAllCards, buildDirectory,
-    idEmail, isIdEmail, idOf, normId, createIdUser, changeIdPassword, listAppUsers, saveAppUser,
+    idEmail, isIdEmail, idOf, normId, createIdUser, changeIdPassword, listAppUsers, saveAppUser, calRelay,
     isIdLogin: () => !!(auth && auth.currentUser && isIdEmail(auth.currentUser.email)),
     hasLegacyToken: () => !!legacyToken, email: () => auth && auth.currentUser && auth.currentUser.email,
     fs: async () => { await load(); return { F, db, email: mail() }; } };   // 재정 화면(finance.js)이 쓰는 통로

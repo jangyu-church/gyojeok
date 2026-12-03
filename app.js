@@ -125,7 +125,8 @@
     statuses: '재적,새가족,장기결석,이탈,전출,별세',
     visitTypes: '가정심방,대심방,병원심방,상담,전화심방,새가족심방',
     mokjangSheet: '',
-    attendSheet: ''
+    attendSheet: '',
+    calendarUrl: '', calendarPush: '1'
   };
   const INACTIVE = ['이탈', '전출', '별세'];
 
@@ -550,6 +551,7 @@
       <div class="vlist">
         ${todays.length ? todays.map(visitCard).join('') : `<div class="card empty slim"><b>오늘 잡힌 심방이 없습니다</b>${week.length ? `이번 주 예정 ${week.length}건` : ''}</div>`}
       </div>
+      ${churchBlock(t, '오늘 교회 일정')}
 
       <h2 class="sec" id="sec-todo">${icon('edit')} 메모장<span class="grow"></span>
         ${S.notes.length > 3 ? `<button class="btn soft sm" data-allnotes>${icon('search')} 메모 찾기</button>` : ''}</h2>
@@ -635,6 +637,7 @@
       ta.addEventListener('input', grow);
       bindNotes(v);
     }
+    setTimeout(chRefresh, 0);
   }
 
   function openNote(id) {
@@ -1209,7 +1212,8 @@
       if (i >= 35 && d.getMonth() !== m) break;
       const key = ymd(d);
       const dl = byDate[key] || [];
-      const dots = dl.slice(0, 3).map(x => `<i class="dot ${x.status === '완료' ? 'done' : ''}"></i>`).join('');
+      const chN = chOn() ? churchOn(key).length : 0;
+      const dots = dl.slice(0, 3).map(x => `<i class="dot ${x.status === '완료' ? 'done' : ''}"></i>`).join('') + (chN ? '<i class="dot ch"></i>' : '');
       cells.push(`<button class="cal-day ${d.getMonth() !== m ? 'other' : ''} ${key === today() ? 'today' : ''} ${key === sel ? 'sel' : ''} ${d.getDay() === 0 ? 'sun' : d.getDay() === 6 ? 'sat' : ''}" data-d="${key}">
         <span class="n">${d.getDate()}</span><span class="dots">${dots}</span>${dl.length > 3 ? `<span class="more">+${dl.length - 3}</span>` : ''}</button>`);
     }
@@ -1237,6 +1241,7 @@
         <button class="btn primary" data-new>${icon('plus')} 심방 잡기</button>
         <button class="btn soft" data-route ${dayList.length ? '' : 'disabled'}>${icon('map')} 동선 보기</button>
       </div>
+      ${churchBlock(sel, '이날 교회 일정')}
       <div class="vlist">
         ${dayList.length ? dayList.map(visitCard).join('') : `<div class="card empty"><b>이날은 약속이 없습니다</b>다가오는 예정 심방 ${upcoming}건</div>`}
       </div>`;
@@ -1255,6 +1260,7 @@
     $('[data-new]', v).addEventListener('click', () => openVisitForm(null, { date: sel }));
     $('[data-route]', v).addEventListener('click', () => { S.mapDate = sel; go('map'); });
     bindVisitCards(v);
+    setTimeout(chRefresh, 0);
   }
 
   function visitTarget(x) {
@@ -1378,6 +1384,7 @@
             title: family ? `${(headOf(m.householdId) || m).name} 가정` : m.name
           };
           await run(() => batch([{ op: 'upsert', table: 'visits', rows: [row] }]), row.status === '완료' ? '기록을 교적에 남겼습니다' : '일정을 저장했습니다');
+          if (!old || ['date', 'time', 'type', 'place', 'status', 'memberIds', 'title'].some(k => (old[k] || '') !== (row[k] || '')) || (!row.calEventId && row.status !== '취소')) chPush(row);
           const d = new Date(row.date + 'T00:00:00');
           S.cal = { y: d.getFullYear(), m: d.getMonth(), sel: row.date };
           renderView();
@@ -1386,10 +1393,115 @@
         $('[data-del]', el)?.addEventListener('click', async () => {
           if (!confirm('이 심방 기록을 삭제할까요?')) return;
           await run(() => batch([{ op: 'remove', table: 'visits', ids: [v.id] }]), '삭제했습니다');
+          chRemove(old);
           closeSheet();
         });
       }
     });
+  }
+
+  /* ====================== 교회 캘린더 (구글 캘린더 ↔ Apps Script 중계) ======================
+   * 화면은 늘 이 기기에 저장해 둔 일정으로 바로 그림 → 뒤에서 조용히 새로 받아 바뀐 곳만 다시 그림.
+   * 달 단위로 받아 두고 5분이 지나면 새로 받음. 오늘·심방 화면에 있을 때, 앱으로 돌아왔을 때만 받음.
+   * 이 앱에서 잡은 심방은 교회 캘린더에 '구분 · 이름 직분'과 장소만 올림 (심방 기록·기도제목은 올리지 않음).
+   */
+  const CH_KEY = 'gj_church_cal_v1', CH_TTL = 5 * 60 * 1000;
+  const CH = { months: {}, busy: false, err: '' };          // months['2026-12'] = { at, events: [...] }
+  try { const c = JSON.parse(localStorage.getItem(CH_KEY) || 'null'); if (c && c.months) CH.months = c.months; } catch (e) { /* 무시 */ }
+  const chOn = () => FIRE && !!(S.settings && S.settings.calendarUrl);
+  const chPushOn = () => chOn() && S.settings.calendarPush !== '0';
+  const monthKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  function chNeedMonths() {
+    const base = S.view === 'visits' && S.cal ? new Date(S.cal.y, S.cal.m, 1) : new Date();
+    return [-1, 0, 1, 2].map(k => monthKey(new Date(base.getFullYear(), base.getMonth() + k, 1)));
+  }
+  function chSave() {
+    const keep = new Set(chNeedMonths()); const now = monthKey(new Date());
+    Object.keys(CH.months).sort().forEach(k => { if (!keep.has(k) && Math.abs(Number(k.slice(0, 4)) * 12 + Number(k.slice(5)) - (Number(now.slice(0, 4)) * 12 + Number(now.slice(5)))) > 6) delete CH.months[k]; });
+    try { localStorage.setItem(CH_KEY, JSON.stringify({ months: CH.months })); } catch (e) { /* 저장 공간 부족이면 이번만 메모리에 */ }
+  }
+  // 그날에 걸친 교회 일정 (이 앱에서 올린 심방은 빼고: 심방 목록에 이미 보임)
+  function churchOn(day) {
+    const seen = new Set(), out = [];
+    Object.values(CH.months).forEach(b => (b.events || []).forEach(e => {
+      if (e.visitId) return;
+      const s = e.start.slice(0, 10), en = e.allDay ? e.endDay : e.end.slice(0, 10);
+      if (!(s <= day && (e.allDay ? day < en : day <= en))) return;
+      const k = e.id + '|' + e.start; if (seen.has(k)) return; seen.add(k); out.push(e);
+    }));
+    return out.sort((a, b) => (a.allDay ? '' : a.start.slice(11)).localeCompare(b.allDay ? '' : b.start.slice(11)) || a.title.localeCompare(b.title, 'ko'));
+  }
+  const chTime = e => e.allDay ? '하루' : e.start.slice(11, 16);
+  const churchItem = e => `<div class="ch-item"><span class="ch-time">${esc(chTime(e))}</span><span class="ch-t">${esc(e.title || '(제목 없음)')}${e.location ? `<small>${esc(e.location)}</small>` : ''}</span></div>`;
+  function churchBlock(day, label) {
+    if (!chOn()) return '';
+    const list = churchOn(day);
+    const loading = !Object.keys(CH.months).length && CH.busy;
+    return `<div class="card ch-box" data-chbox="${esc(day)}" data-chlabel="${esc(label)}"><div class="ch-head">${icon('cross')} ${esc(label)}<span class="grow"></span>${CH.err ? `<span class="muted ch-err" title="${esc(CH.err)}">연결 안 됨</span>` : ''}</div>
+      ${list.length ? list.map(churchItem).join('') : `<div class="muted ch-empty">${loading ? '교회 일정을 불러오는 중…' : '교회 일정이 없습니다'}</div>`}</div>`;
+  }
+  async function chRefresh(force) {
+    if (!chOn() || CH.busy || document.hidden) return;
+    const need = chNeedMonths();
+    const stale = need.filter(k => force || !CH.months[k] || Date.now() - CH.months[k].at > CH_TTL);
+    if (!stale.length) return;
+    const from = stale[0] + '-01', last = stale[stale.length - 1], to = ymd(new Date(Number(last.slice(0, 4)), Number(last.slice(5)), 0));
+    CH.busy = true;
+    try {
+      const d = await window.GyojeokFB.calRelay(S.settings.calendarUrl, 'list', { from, to });
+      const before = JSON.stringify(stale.map(k => (CH.months[k] || {}).events || []));
+      const at = Date.now();
+      stale.forEach(k => { CH.months[k] = { at, events: [] }; });
+      (d.events || []).forEach(e => {
+        const s = e.start.slice(0, 7), en = (e.allDay ? e.endDay : e.end).slice(0, 7);
+        stale.forEach(k => { if (s <= k && k <= en) CH.months[k].events.push(e); });
+      });
+      CH.err = '';
+      chSave();
+      if (JSON.stringify(stale.map(k => CH.months[k].events)) !== before) chPaint();
+    } catch (e) { CH.err = e.message || String(e); chPaint(true); }
+    finally { CH.busy = false; }
+  }
+  // 바뀐 곳만 다시 그림. 입력 중이거나 창이 열려 있으면 건드리지 않음 (다음에 그릴 때 반영)
+  function chPaint(errOnly) {
+    if (S.view === 'home' || (S.view === 'visits' && errOnly)) { $$('[data-chbox]').forEach(b => { const n = document.createElement('div'); n.innerHTML = churchBlock(b.dataset.chbox, b.dataset.chlabel); b.replaceWith(n.firstElementChild); }); return; }
+    if (errOnly || S.view !== 'visits' || stack.length) return;
+    const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    const y = window.scrollY; renderView(); window.scrollTo(0, y);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && (S.view === 'home' || S.view === 'visits')) chRefresh(); });
+
+  // 심방 → 교회 캘린더 (뒤에서. 실패해도 심방 저장은 그대로)
+  function chVisitTitle(row) {
+    const ids = String(row.memberIds || '').split(',').filter(Boolean);
+    const m = ids.length === 1 ? mem(ids[0]) : null;
+    return `${row.type || '심방'} · ${row.title}${m && m.office ? ' ' + m.office : ''}`;
+  }
+  async function chPush(row) {
+    if (!chPushOn()) return;
+    try {
+      if (row.status === '취소') {
+        if (!row.calEventId) return;
+        await window.GyojeokFB.calRelay(S.settings.calendarUrl, 'remove', { eventId: row.calEventId });
+        await chSetId(row, '');
+      } else {
+        const h = hh(row.householdId);
+        const location = [row.place, h ? h.address : ''].filter(Boolean).join(' · ');
+        const r = await window.GyojeokFB.calRelay(S.settings.calendarUrl, 'upsert', { visitId: row.id, eventId: row.calEventId || '', title: chVisitTitle(row), date: row.date, time: row.time || '', location });
+        if (r && r.eventId && r.eventId !== row.calEventId) await chSetId(row, r.eventId);
+      }
+    } catch (e) { toast('교회 캘린더에 올리지 못했습니다: ' + (e.message || e)); }
+  }
+  async function chRemove(row) {
+    if (!chPushOn() || !row || !row.calEventId) return;
+    try { await window.GyojeokFB.calRelay(S.settings.calendarUrl, 'remove', { eventId: row.calEventId }); }
+    catch (e) { toast('교회 캘린더에서 지우지 못했습니다: ' + (e.message || e)); }
+  }
+  async function chSetId(row, id) {       // 화면을 다시 그리지 않고 조용히 저장
+    const cur = S.visits.find(x => x.id === row.id); if (!cur) return;
+    const next = { ...cur, calEventId: id };
+    await API.call('batch', { ops: [{ op: 'upsert', table: 'visits', rows: [next] }] });
+    cur.calEventId = id;
   }
 
   /* ====================== 5. 그날 동선 지도 ====================== */
@@ -2445,6 +2557,16 @@
         <div class="field"><label>목장 편성 시트 주소</label><input class="input" data-mokurl value="${esc(s.mokjangSheet || '')}" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
         <button class="btn soft block" data-mok>${icon('refresh')} 목장 편성과 맞추기</button>
       </div>
+      ${FIRE ? `<div class="card fieldset" style="margin-bottom:16px">
+        <div class="legend">${icon('cal')} 교회 캘린더 연동</div>
+        <div>교회 구글 캘린더의 사역 일정을 <b>오늘</b>·<b>심방</b> 화면에 함께 보여 주고, 여기서 잡은 심방을 교회 캘린더에도 올립니다.
+          일정은 이 기기에 저장해 두고 뒤에서 조용히 새로 받으므로 화면이 기다리지 않습니다.</div>
+        <div class="field"><label>중계 주소 (Apps Script 웹 앱 주소)</label><input class="input" data-calurl value="${esc(s.calendarUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+        <label class="check-line"><input type="checkbox" data-calpush ${s.calendarPush !== '0' ? 'checked' : ''}> 심방을 잡으면 교회 캘린더에도 올리기 (구분·이름·직분·장소만. 심방 기록·기도제목은 올리지 않음)</label>
+        <button class="btn soft block" data-calsave>${icon('check')} 저장하고 연결 확인</button>
+        <div data-calmsg></div>
+        <div class="tip">끄려면 주소를 지우고 저장하세요. 중계 만드는 법은 저장소의 <b>docs/교회캘린더-연동-안내.md</b>에 있습니다.</div>
+      </div>` : ''}
       ${FIRE || DEMO ? `<div class="card fieldset" style="margin-bottom:16px">
         <div class="legend">${icon('check')} 교인 앱 출석</div>
         <div>교인 앱의 QR 출석 기록(구글 시트)을 읽어, 교인 화면에 <b>최근 출석</b>을 보여 주고 교적 정리에 <b>‘앱 출석 없음’</b>을 띄웁니다. 시트는 읽기만 하고, 기록이 없어도 교적부는 그대로 쓰입니다.</div>
@@ -2585,6 +2707,20 @@
       openMokjangSync();
     });
     $('[data-attmsg]', v)?.addEventListener('click', e => { const b = e.target.closest('[data-attwho]'); if (b) openMember(b.dataset.attwho); });
+    $('[data-calsave]', v)?.addEventListener('click', async () => {
+      const url = $('[data-calurl]', v).value.trim(), push = $('[data-calpush]', v).checked ? '1' : '0';
+      const box = $('[data-calmsg]', v);
+      if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)) { toast('Apps Script 웹 앱 주소(…/exec)를 넣어 주세요'); return; }
+      const saved = await run(() => API.call('saveSettings', { settings: { calendarUrl: url, calendarPush: push } }));
+      S.settings = { ...DEFAULT_SETTINGS, ...saved };
+      if (!url) { CH.months = {}; chSave(); box.innerHTML = '<div class="notice">연동을 껐습니다.</div>'; return; }
+      box.innerHTML = '<div class="notice">연결을 확인하는 중…</div>';
+      try {
+        const r = await window.GyojeokFB.calRelay(url, 'ping', {});
+        box.innerHTML = `<div class="notice" style="background:var(--accent-2);color:var(--accent)">✔ 연결됨: <b>${esc(r.calendar || '')}</b> 캘린더${r.canWrite ? ' (읽기·쓰기)' : ' (읽기만)'}</div>`;
+        CH.months = {}; chRefresh(true);
+      } catch (e) { box.innerHTML = `<div class="notice">${esc(e.message || e)}</div>`; }
+    });
     $('[data-att]', v)?.addEventListener('click', async () => {
       const url = $('[data-atturl]', v).value.trim();
       const box = $('[data-attmsg]', v);
