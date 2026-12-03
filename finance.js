@@ -1493,7 +1493,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <td class="fin-lastcell"><span class="fin-lastline">최종입력 : <span data-last>${esc(r.last || '-')}</span></span>
           <label class="fin-chk"><input type="checkbox" data-live ${r.live ? 'checked' : ''}>입력 내용 실시간 보기</label> <span class="fin-sep">|</span> <b data-count class="fin-cnt"></b></td>
       </tr></table>
-      <table class="fin-form"><tr><th>목록 거르기</th><td><select class="fi fi-item" data-fcode>${itemOptions(yr, 'out', r.fcode, { leafOnly: false })}</select>
+      <table class="fin-form fin-rec fin-filter"><tr><th>목록 거르기</th><td><select class="fi fi-item" data-fcode>${itemOptions(yr, 'out', r.fcode, { leafOnly: false })}</select>
         <span class="fin-lbl">지급처·비고</span> <input class="fi" data-fq value="${esc(r.fq)}" style="width:160px">
         <span class="fin-lbl">보기</span> <select class="fi" data-group>${[['list', '목록'], ['item', '항목별 합계'], ['month', '월별 합계'], ['payee', '지급처별 합계']].map(([k, l]) => `<option value="${k}" ${k === r.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr></table>
       <div data-list></div>${footer()}`;
