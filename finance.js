@@ -1120,13 +1120,31 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <div class="fin-note">※ 지금까지 쓰던 재정 프로그램에서 내려받은 엑셀을 넣으면 <b>${esc(bookName(st.book))}</b>에 기록으로 옮깁니다. (왼쪽 위 재정종류를 먼저 맞춰 주세요)<br>
         넣을 파일: ① 기간단위검색의 <b>상세 결산</b> 파일(수입·지출 모두) ② <b>지출검색</b> 파일(지출 코드가 정확해짐) ③ 수입검색 파일(합계 확인용). 여러 개를 한꺼번에 골라도 됩니다.<br>
         같은 파일을 두 번 넣어도 이미 옮긴 줄은 건너뜁니다. 저장 전에 미리보기로 확인합니다.</div>
-      ${canManage() ? `<div class="fin-panel" style="text-align:left"><b>한 해를 처음부터 다시 넣을 때</b> (예: 연말에 옛 프로그램의 최종 자료로 바꿀 때)<br>
-        <span class="fin-muted">먼저 이 회계의 그 해 기록을 모두 비운 뒤, 아래에서 파일을 넣습니다. 비운 기록은 ‘지움’ 표시로 남고 결산·검색에서는 빠집니다. 시험 삼아 직접 넣은 기록도 함께 비워집니다.</span><br>
-        <select class="fi" data-cfy>${fySelect(fyOf(today()))}</select> 회계연도 <button class="fb fb-red" data-clear>${esc(bookName(st.book))}의 이 해 기록 비우기</button> <span data-cprog></span></div>` : ''}
+      ${isOwner() && !st.settings.liveSince ? `<div class="fin-panel" style="text-align:left;border:2px solid #d32f2f"><b>[시험 운용 기간에만] 한 해를 처음부터 다시 넣기</b> — 담임목사만 보입니다<br>
+        <span class="fin-muted">옛 프로그램과 함께 쓰는 동안, 옛 프로그램의 최종 자료로 통째로 바꿀 때 씁니다. 이 회계의 그 해 기록을 모두 비운 뒤 아래에서 파일을 넣습니다.
+          비운 기록은 ‘지움’ 표시로 남고 결산·검색에서는 빠집니다. 시험 삼아 직접 넣은 기록도 함께 비워집니다.</span><br>
+        <select class="fi" data-cfy>${fySelect(fyOf(today()))}</select> 회계연도 <button class="fb fb-red" data-clear>${esc(bookName(st.book))}의 이 해 기록 비우기</button> <span data-cprog></span>
+        <hr style="border:0;border-top:1px solid #ddd;margin:12px 0">
+        <b>정식 운용 시작</b> — 옛 자료를 모두 맞춰 넣고 새 프로그램만 쓰기 시작할 때 누릅니다. <b>누르면 위 ‘비우기’ 기능이 영구히 사라집니다.</b>
+        <button class="fb fb-blue" data-golive>정식 운용 시작</button></div>` : ''}
       <div class="fin-actions"><input type="file" accept=".xls,.html,.htm" multiple data-files></div>
       <div data-prev></div>${footer()}`;
     let plan = null;
+    $('[data-golive]', m)?.addEventListener('click', async () => {
+      const typed = prompt('정식 운용을 시작합니다.\n\n이제부터 ‘한 해 기록 비우기’는 어느 회계에서도, 누구도 쓸 수 없게 됩니다.\n옛 자료(2026년 최종 자료 등)를 모두 맞춰 넣으셨는지 확인해 주세요.\n\n계속하려면 ‘정식 운용’이라고 적어 주세요.');
+      if (typed === null) return;
+      if (typed.replace(/\s/g, '') !== '정식운용') return toast('‘정식 운용’이라고 적어야 합니다. 아무것도 바꾸지 않았습니다');
+      const { F, db } = await fs();
+      busy(true);
+      try {
+        const t = nowIso();
+        await F.setDoc(F.doc(db, 'finance', '_settings'), { liveSince: t, liveBy: FS.email, updatedAt: t, updatedBy: FS.email }, { merge: true });
+        st.settings.liveSince = t;
+        toast('정식 운용을 시작했습니다'); viewImport(m);
+      } catch (x) { toast(denied(x) ? '권한이 없습니다' : x.message); } finally { busy(false); }
+    });
     $('[data-clear]', m)?.addEventListener('click', async () => {
+      if (!isOwner() || st.settings.liveSince) return toast('정식 운용 중에는 쓸 수 없습니다');
       const fy = Number($('[data-cfy]', m).value), [from, to] = fyRange(fy), book = st.book, prog = $('[data-cprog]', m);
       const { F, db } = await fs();
       busy(true);
@@ -2529,7 +2547,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           <dt>Q. 사람을 찾았는데 안 나와요.</dt><dd>성이나 이름 일부만 쳐 보세요. 그래도 없으면 교인 등록이 안 된 분이니 ‘무아이디(0번)로 이름만 적기’를 씁니다.</dd>
           <dt>Q. 다른 회계에 잘못 넣었어요.</dt><dd>그 회계를 ‘재정종류’에서 고른 뒤 그 줄을 ✖로 지우고, 맞는 회계로 바꿔 다시 넣습니다.</dd>
           <dt>Q. 인터넷이 잠깐 끊겼는데 저장됐나요?</dt><dd>목록에 보이면 저장된 것입니다. 연결이 돌아오면 서버에 자동으로 올라갑니다. 걱정되면 화면을 새로고침해서 목록을 확인하세요.</dd>
-          <dt>Q. 한 해 자료를 옛 프로그램의 최종 자료로 통째로 바꾸고 싶어요. ${badge('재정부장')}</dt><dd>재정종류를 고르고 <b>옛 자료 가져오기</b> 맨 위에서 연도를 골라 <b>[이 해 기록 비우기]</b> → ‘비우기’라고 적고 확인 → 그 해 파일들을 다시 넣습니다. 회계마다 한 번씩 합니다. 하루 저장 한도가 있으니 오후 5시 이후에 하면 좋습니다.</dd>
+          <dt>Q. 시험 운용 중에 넣은 자료를 옛 프로그램의 최종 자료로 통째로 바꾸고 싶어요. ${badge('담임목사')}</dt><dd><b>시험 운용 기간에만</b> 되는 일입니다. 재정종류를 고르고 <b>옛 자료 가져오기</b> 맨 위 빨간 상자에서 연도를 골라 <b>[이 해 기록 비우기]</b> → ‘비우기’라고 적고 확인 → 그 해 파일들을 다시 넣습니다. 회계마다 한 번씩 하고, 오후 5시 이후에 하면 좋습니다.
+            모두 맞춘 뒤 <b>[정식 운용 시작]</b>을 누르면 이 기능은 영구히 사라집니다. 그 뒤로는 새 프로그램에만 입력하므로 다시 넣을 일이 없습니다.</dd>
           <dt>Q. 화면이 이상하거나 새 기능이 안 보여요.</dt><dd>새로고침(PC는 Ctrl+Shift+R)을 해 보세요.</dd>
         </dl>
       </div>${footer()}`;
