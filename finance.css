@@ -256,3 +256,19 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 .fin-gfaq dt { font-weight: 700; margin-top: 12px; }
 .fin-gfaq dd { margin: 4px 0 0 18px; }
 @media print { .fin-gtoc { display: none; } .fin-guide h3 { break-after: avoid; } }
+
+/* 휴대폰 내역 표: 기본 칸만 (자세히 보기를 켜면 모두) */
+.fin-slimbar { display: none; }
+.fd-short { display: none; }
+@media (max-width: 640px) {
+  .fin-slimbar { display: flex; align-items: center; gap: 6px; margin: 8px 0 6px; font-size: 14px; font-weight: 700; color: var(--fin-ink); }
+  .fin-slimbar input { width: 18px; height: 18px; }
+  .fin-slimbar small { font-weight: 500; color: #888; }
+  .fin:not(.fin-showall) .fin-entries .fx { display: none; }
+  .fin:not(.fin-showall) .fin-entries { display: table; width: 100%; }
+  .fin:not(.fin-showall) .fin-entries td.left { min-width: 0; white-space: normal; word-break: keep-all; }
+  .fin:not(.fin-showall) .fin-entries th, .fin:not(.fin-showall) .fin-entries td { padding: 7px 4px; font-size: 13.5px; }
+  .fin:not(.fin-showall) .fd-long { display: none; }
+  .fin:not(.fin-showall) .fd-short { display: inline; }
+  .fin:not(.fin-showall) .fin-entries .fin-ico { padding: 4px 2px; }
+}

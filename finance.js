@@ -281,6 +281,7 @@
     $('[data-newtab]').addEventListener('click', () => window.open(location.href, '_blank', 'noopener'));
     $('[data-book]').addEventListener('change', e => { st.book = e.target.value; ls.set('gj_fin_book2', st.book); if (st.rec) { st.rec.list = []; st.rec.searched = false; st.rec.code = ''; st.rec.editing = null; } if (st.srch) { st.srch.list = []; st.srch.searched = false; st.srch.code = ''; } render(); });
     $$('[data-go]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); go(a.dataset.go); }));
+    slimWatch();
     $('[data-menutoggle]').addEventListener('click', () => menuOpen(!$('.fin').classList.contains('menu-open')));
     boot();
   }
@@ -297,6 +298,36 @@
   }
   function leave() { document.body.classList.remove('fin-mode'); }
   function back() { leave(); O.onBack(); }
+  /* 휴대폰: 내역 표는 기본 칸(날짜·항목·이름·금액·수정·삭제)만, [자세히 보기]를 켜면 모두 */
+  const XCOLS = new Set(['No.', '회계년도', '주', 'CODE', '코드', 'ID', '배우자', '입금구분', '지급구분', '비 고', '재정']);
+  const showAll = () => ls.get('gj_fin_showall', false) === true;
+  function slimTable(t) {
+    if (t.dataset.slim) return;
+    t.dataset.slim = '1';
+    const xs = [...t.querySelectorAll('thead th')].map(th => XCOLS.has(th.textContent.trim()));
+    t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => { if (xs[i]) c.classList.add('fx'); }));
+    t.querySelectorAll('tbody tr').forEach(tr => {
+      const i = [...t.querySelectorAll('thead th')].findIndex(th => th.textContent.trim() === '날짜');
+      const c = tr.children[i];
+      if (c && /^\d{8}$/.test(c.textContent.trim())) { const d = c.textContent.trim(); c.innerHTML = `<span class="fd-long">${d}</span><span class="fd-short">${Number(d.slice(4, 6))}.${Number(d.slice(6))}</span>`; }
+    });
+    const bar = document.createElement('label');
+    bar.className = 'fin-slimbar';
+    bar.innerHTML = `<input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(번호·코드·구분·비고 등)</small>`;
+    t.before(bar);
+  }
+  function slimWatch() {
+    const f = $('.fin'); if (!f) return;
+    f.classList.toggle('fin-showall', showAll());
+    const run = () => $$('table.fin-entries', f).forEach(slimTable);
+    new MutationObserver(run).observe(f, { childList: true, subtree: true });
+    f.addEventListener('change', e => {
+      if (!e.target.matches('[data-showall]')) return;
+      ls.set('gj_fin_showall', e.target.checked);
+      f.classList.toggle('fin-showall', e.target.checked);
+      $$('[data-showall]', f).forEach(x => { x.checked = e.target.checked; });
+    });
+  }
   function menuLabel(v) {
     const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
     return ((all.find(x => x[0] === v) || all[0])[1]).replace(/^📖\s*/, '');
@@ -1820,7 +1851,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <tr class="total">${f.allBooks ? '<td></td>' : ''}<td></td><td class="left">합 계</td><td>${list.length}</td><td class="num">${won(total)}</td></tr></tbody></table>`
         : `<div class="fin-panel">${f.who ? '이 기간에 헌금 기록이 없습니다. 이름만 적힌 기록이 있는지 [무ID검색]으로 확인해 보세요.' : '헌금인을 고르고 [검색]을 눌러 주세요.'}</div>`;
       el('[data-detail]').innerHTML = list.length ? `<h3 class="fin-sub">헌금 내역 (${{ self: '개인', spouse: '배우자포함', family: '가족포함' }[f.kind]})</h3>
-        <table class="fin-list"><thead><tr><th>No.</th>${f.allBooks ? '<th>재정</th>' : ''}<th>날짜</th><th>주</th><th>코드</th><th>항 목</th><th>ID</th><th>이 름</th><th>금 액</th><th>입금구분</th><th>비 고</th></tr></thead><tbody>
+        <table class="fin-list fin-entries"><thead><tr><th>No.</th>${f.allBooks ? '<th>재정</th>' : ''}<th>날짜</th><th>주</th><th>코드</th><th>항 목</th><th>ID</th><th>이 름</th><th>금 액</th><th>입금구분</th><th>비 고</th></tr></thead><tbody>
         ${list.map((e, i) => { const w = whoOf(e); return `<tr><td>${i + 1}</td>${f.allBooks ? `<td>${esc(bookName(e.book))}</td>` : ''}<td>${compact(e.date)}</td><td>${esc(e.week)}</td><td>${esc(e.code)}</td><td class="left">${esc(pathOf(e))}</td><td>${esc(w.id)}</td><td>${esc(w.name)}</td><td class="num">${won(e.amount)}</td><td>${esc(e.channel || '')}</td><td class="left">${esc(e.memo || '')}</td></tr>`; }).join('')}</tbody></table>` : '';
       if (f.noId.length) drawNoId();
     };
