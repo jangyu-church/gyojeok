@@ -847,7 +847,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     let yr;
     try { [yr] = await Promise.all([loadYear(st.book, s.fy), loadPeople()]); } catch (e) { m.innerHTML = `${title('수입검색')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
     m.innerHTML = `${title('수입검색')}
-      <table class="fin-form">
+      <table class="fin-form fin-rec">
         <tr><th>기간</th><td><input class="fi fi-date" data-from value="${compact(s.from)}"> ~ <input class="fi fi-date" data-to value="${compact(s.to)}"> ${periodHtml()}</td>
           <th>재정종류</th><td><b>${esc(bookName(st.book))}</b></td></tr>
         <tr><th>수입항목</th><td><select class="fi" data-fy>${fySelect(s.fy)}</select> <select class="fi fi-item" data-code>${itemOptions(yr, 'in', s.code, { leafOnly: false })}</select>
