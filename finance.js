@@ -39,7 +39,8 @@
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
   const MENU_ADMIN = [['dir', '교인 찾기'], ['donors', '교인 외 헌금자'], ['roles', '재정 권한 관리', 'owner'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
-  const STAGE = { period: 4, budget: 4, sign: 4, family: 5, expense: 6, journal: 6, cashbook: 6 };
+  const STAGE = { family: 5, expense: 6, journal: 6, cashbook: 6 };
+  const SIGN_DEFAULT = ['담임목사', '재정부장', '회계', '결제자'];
 
   let O = null;          // start() 에서 받은 것: me, churchName, fb, ui, onBack, onLogout
   let FS = null;         // { F, db, email }
@@ -306,7 +307,7 @@
       m.innerHTML = `${title('재정')}<div class="fin-panel">아직 회계가 만들어지지 않았습니다. 재정부장이나 담임목사가 재정 화면을 한 번 열면 기본 회계가 만들어집니다.</div>${footer()}`;
       return;
     }
-    const views = { income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
+    const views = { period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
     if (st.view === 'roles' && isOwner()) return viewRoles(m);
     if (views[st.view]) return views[st.view](m);
     const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
@@ -856,6 +857,239 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     if (s.searched) draw();
   }
 
+  /* ====================== 기간단위검색(결산) ======================
+   * 지금 쓰는 결산서와 같은 계산
+   *   예산 · 이전결산누계(회계연도 시작 ~ 기간 전날) · 기간결산 · 결산누계 · 달성률(수입)/집행률(지출) · 차액
+   *   차액: 수입 = 결산누계 − 예산, 지출 = 예산 − 결산누계
+   *   위 항목은 아래 항목의 합. 수입부총계/지출부총계 = 맨 위(0단계) 항목의 합
+   *   전기이월: 기간결산 = 기간이 시작될 때 남은 돈, 결산누계 = 그해 처음 넘어온 돈(예산 화면에서 넣음)
+   *   차기이월: 기간결산 = 기간이 끝날 때 남은 돈,   결산누계 = 지금까지 남은 돈
+   *   총액(수입) = 수입부총계 + 전기이월, 총액(지출) = 지출부총계 + 차기이월 → 두 총액이 같아야 함
+   */
+  async function queryAll(book, from, to) {
+    const { F, db } = await fs();
+    let snap;
+    try { snap = await F.getDocs(F.query(F.collection(db, 'finance', book, 'entries'), F.where('date', '>=', from), F.where('date', '<=', to))); }
+    catch (e) { throw fail(e, '기록을 읽을'); }
+    return snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(e => !e.deleted);
+  }
+  const pct = (a, b) => { if (!b) return '0%'; const v = Math.round(a / b * 1000) / 10; return (Number.isInteger(v) ? v : v.toFixed(1)) + '%'; };
+  // 항목별 합계 → 위 항목은 아래 항목 합 (자기 코드로 직접 들어간 금액도 더함)
+  function rollUp(items, own) {
+    const out = items.map(it => ({ ...it, v: own[it.code] || 0 }));
+    for (let i = out.length - 1; i >= 0; i--) {
+      for (let j = i + 1; j < out.length && out[j].level > out[i].level; j++) if (out[j].level === out[i].level + 1) out[i].v += out[j].v;
+    }
+    return out;
+  }
+  function budgetOf(yr, items) {
+    const b = (yr && yr.budget) || {};
+    const leaf = {}; items.forEach(it => { if (!it.parent) leaf[it.code] = Number(b[it.code]) || 0; });
+    const rolled = rollUp(items, leaf);
+    // 아래 항목에 예산이 하나도 없으면 위 항목에 직접 넣은 예산을 씀
+    return Object.fromEntries(rolled.map(it => [it.code, it.parent && !it.v ? (Number(b[it.code]) || 0) : it.v]));
+  }
+  async function buildReport(book, fy, from, to) {
+    const yr = await loadYear(book, fy);
+    const [fyStart] = fyRange(fy);
+    const list = await queryAll(book, fyStart, to);
+    const sumBy = (kind, a, b) => { const o = {}; list.forEach(e => { if ((e.kind || 'in') === kind && e.date >= a && e.date <= b) o[e.code] = (o[e.code] || 0) + (Number(e.amount) || 0); }); return o; };
+    const dayBefore = d => { const x = toDate(d); x.setDate(x.getDate() - 1); return ymd(x); };
+    const prevEnd = dayBefore(from);
+    const side = kind => {
+      const items = itemsOf(yr, kind);
+      const bud = budgetOf(yr, items);
+      const prev = rollUp(items, from > fyStart ? sumBy(kind, fyStart, prevEnd) : {});
+      const cur = rollUp(items, sumBy(kind, from, to));
+      const rows = items.map((it, i) => {
+        const B = bud[it.code] || 0, P = prev[i].v, C = cur[i].v, T = P + C;
+        return { code: it.code, name: it.name, level: it.level, B, P, C, T, rate: pct(T, B), diff: kind === 'in' ? T - B : B - T };
+      });
+      const tops = rows.filter(r => r.level === 0);
+      const sub = ['B', 'P', 'C', 'T'].reduce((o, k) => { o[k] = tops.reduce((s2, r) => s2 + r[k], 0); return o; }, {});
+      return { rows, sub };
+    };
+    const inc = side('in'), exp = side('out');
+    const carryIn = Number(yr.carryIn) || 0;                                     // 그해 처음 넘어온 돈
+    const startBal = carryIn + inc.sub.P - exp.sub.P;                            // 기간 시작 때 남은 돈
+    const endBal = startBal + inc.sub.C - exp.sub.C;                             // 기간 끝 남은 돈
+    const nowBal = carryIn + inc.sub.T - exp.sub.T;                              // 누계로 남은 돈 (= endBal)
+    const special = (code, name, B, P, C, T, kind) => ({ code, name, level: 0, B, P, C, T, rate: pct(T, B), diff: kind === 'in' ? T - B : B - T, special: true });
+    inc.rows.push(special('999901', '수입부총계', inc.sub.B, inc.sub.P, inc.sub.C, inc.sub.T, 'in'));
+    inc.rows.push({ ...special('999902', '전기이월', 0, null, startBal, carryIn, 'in'), diff: 0, rate: '0%' });
+    inc.rows.push({ ...special('999903', '총액', inc.sub.B, null, inc.sub.C + startBal, inc.sub.T + carryIn, 'in') });
+    exp.rows.push(special('999901', '지출부총계', exp.sub.B, exp.sub.P, exp.sub.C, exp.sub.T, 'out'));
+    exp.rows.push({ ...special('999902', '차기이월', 0, null, endBal, nowBal, 'out'), rate: '0%', diff: -nowBal });
+    exp.rows.push(special('999903', '총액', exp.sub.B, null, exp.sub.C + endBal, exp.sub.T + nowBal, 'out'));
+    return { fy, from, to, inc, exp, count: list.length, ok: inc.rows[inc.rows.length - 1].T === exp.rows[exp.rows.length - 1].T };
+  }
+  const signLabels = () => (Array.isArray(st.settings.sign) && st.settings.sign.length ? st.settings.sign : SIGN_DEFAULT);
+  const signBox = () => `<div id='signBox' align='right' class="fin-sign"><table border='1'><tr height='22' align='center'>${signLabels().map(l => `<td width='70'>${esc(l)}</td>`).join('')}</tr><tr height='80' align='center'>${signLabels().map(() => '<td></td>').join('')}</tr></table></div>`;
+  const BG = ['#8b9dc3', '#dfe3ee', '#f7f7f7', '#ffffff'];
+  // 화면 · 인쇄 · 엑셀이 모두 이 한 가지 모양을 씀
+  function reportHtml(R, { forExcel = false } = {}) {
+    const n = v => v === null || v === undefined ? '' : won(v);
+    const numTd = v => `<td align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
+    const table = (side, rateLabel) => `<table width='100%' border='1' cellpadding='0' cellspacing='0' class="fin-rep">
+      <tr align="center" style="height:20px;"><td class="th" style="width:60px;">코드</td><td class="th" style="width:150px;">분류항목</td><td class="th" style="width:80px;">예산</td><td class="th" style="width:80px;">이전결산누계</td><td class="th" style="width:80px;">기간결산</td><td class="th" style="width:80px;">결산누계</td><td class="th" style="width:60px;">${rateLabel}</td><td class="th" style="width:80px;">차액</td></tr>
+      ${side.rows.map(r => `<tr style="height:20px;background-color:${r.special ? BG[0] : BG[Math.min(r.level, 3)]};">
+        <td style="padding-left:5px;text-align:left;">${esc(r.code)}</td>
+        <td style="padding-left:5px;text-align:left;white-space:nowrap;">&nbsp;&nbsp;${'　　'.repeat(r.level)}${esc(r.name)}</td>
+        ${numTd(r.B)}${numTd(r.P)}${numTd(r.C)}${numTd(r.T)}<td align="right">${esc(r.rate)}</td>${numTd(r.diff)}</tr>`).join('')}
+    </table>`;
+    const cap = `<p>회계년도 : ${R.fy}년, 기간 : ${compact(R.from)}~${compact(R.to)}</p>`;
+    const body = `${cap}${signBox()}<p></p>${table(R.inc, '달성률')}
+      <div class="fin-pagebreak"></div>${forExcel ? '<p></p>' : ''}${signBox()}<p></p>${table(R.exp, '집행률')}`;
+    return forExcel ? `<meta http-equiv=Content-Type content="text/html; charset=utf-8"><style>td { mso-number-format:\@; } .th{background:#eeeeee;}</style>${body}` : body;
+  }
+  async function viewReport(m) {
+    if (!st.rep) { const fy = fyOf(today()); const [a] = fyRange(fy); st.rep = { fy, from: a, to: today(), R: null }; }
+    const s = st.rep;
+    m.innerHTML = `${title('기간단위검색(결산)')}
+      <table class="fin-form"><tr><th>회계년도</th><td><select class="fi" data-fy>${fySelect(s.fy)}</select></td>
+        <th>기간</th><td><input class="fi fi-date" data-from value="${compact(s.from)}"> ~ <input class="fi fi-date" data-to value="${compact(s.to)}">
+          <span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button><span class="fin-pmenu" data-pmenu hidden>
+          ${[['all', '회계연도 전체'], ['m', '이번 달'], ['lm', '지난 달'], ['q1', '1분기'], ['q2', '2분기'], ['q3', '3분기'], ['q4', '4분기'], ['h1', '상반기'], ['h2', '하반기']].map(([k, l]) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</span></span></td>
+        <th>재정종류</th><td><b>${esc(bookName(st.book))}</b></td></tr></table>
+      <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-gray" data-print>인쇄</button> <button class="fb fb-green" data-xls>엑셀 저장</button> <b data-msg></b></div>
+      <div class="fin-report" data-out>${s.R ? '' : '<div class="fin-panel">회계년도와 기간을 고르고 [검색]을 눌러 주세요.</div>'}</div>${footer()}`;
+    const el = x => $(x, m);
+    const fixFy = () => { s.fy = Number(el('[data-fy]').value); };
+    el('[data-fy]').addEventListener('change', () => { fixFy(); const [a, b] = fyRange(s.fy); el('[data-from]').value = compact(a); el('[data-to]').value = compact(b < today() ? b : (a > today() ? b : today())); });
+    // 기간 빠르게: 회계연도 안에서
+    const btn = el('[data-pbtn]'), menu = el('[data-pmenu]');
+    btn.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) document.addEventListener('click', () => { menu.hidden = true; }, { once: true }); });
+    $$('[data-p]', menu).forEach(b => b.addEventListener('click', () => {
+      menu.hidden = true; fixFy();
+      const [a, z] = fyRange(s.fy), A = toDate(a);
+      const mon = k => { const d = new Date(A); d.setMonth(A.getMonth() + k); return d; };
+      const span = (k, len) => [ymd(mon(k)), ymd(new Date(mon(k + len).getFullYear(), mon(k + len).getMonth(), 0))];
+      const t = new Date();
+      const r = { all: [a, z], m: [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(new Date(t.getFullYear(), t.getMonth() + 1, 0))], lm: [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))],
+        q1: span(0, 3), q2: span(3, 3), q3: span(6, 3), q4: span(9, 3), h1: span(0, 6), h2: span(6, 6) }[b.dataset.p];
+      el('[data-from]').value = compact(r[0]); el('[data-to]').value = compact(r[1]); run();
+    }));
+    const draw = () => {
+      el('[data-out]').innerHTML = reportHtml(s.R);
+      el('[data-msg]').innerHTML = s.R.ok ? '' : '<span class="fin-bad">수입 총액과 지출 총액이 맞지 않습니다. 이월 금액을 확인해 주세요.</span>';
+    };
+    const run = async () => {
+      fixFy();
+      const a = parseDay(el('[data-from]').value), b = parseDay(el('[data-to]').value);
+      const [fa, fz] = fyRange(s.fy);
+      if (!a || !b || a > b) return toast('기간을 확인해 주세요');
+      if (a < fa || b > fz) return toast(`기간은 ${s.fy} 회계연도(${compact(fa)}~${compact(fz)}) 안에서 골라 주세요`);
+      s.from = a; s.to = b;
+      busy(true);
+      try { s.R = await buildReport(st.book, s.fy, a, b); s.book = st.book; draw(); } catch (e) { toast(e.message); } finally { busy(false); }
+    };
+    el('[data-go2]').addEventListener('click', run);
+    el('[data-print]').addEventListener('click', () => { if (!s.R) return toast('먼저 [검색]을 눌러 주세요'); printHtml(`${bookName(st.book)} 결산서`, reportHtml(s.R)); });
+    el('[data-xls]').addEventListener('click', () => { if (!s.R) return toast('먼저 [검색]을 눌러 주세요'); download(`결산서_${bookName(st.book)}_${compact(s.from)}-${compact(s.to)}.xls`, '﻿' + reportHtml(s.R, { forExcel: true }), 'application/vnd.ms-excel;charset=utf-8'); });
+    if (s.R && s.book === st.book) draw();
+  }
+  // 인쇄: 결산서만 새 창에 같은 모양으로
+  function printHtml(t, html) {
+    const w = window.open('', '_blank');
+    if (!w) { toast('팝업이 막혀 있습니다. 화면에서 Ctrl+P 로 인쇄해 주세요.'); window.print(); return; }
+    w.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(t)}</title><style>
+      body{font-family:'Malgun Gothic',sans-serif;font-size:12px;margin:16px;color:#000;background:#fff}
+      table{border-collapse:collapse} .fin-rep td{border:1px solid #888;padding:2px 4px} .fin-rep td.th{background:#eeeeee;text-align:center}
+      .fin-sign table{border-collapse:collapse;margin-left:auto} .fin-sign td{border:1px solid #888}
+      .fin-pagebreak{page-break-before:always;break-before:page}
+      @page{size:A4;margin:12mm} *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    </style></head><body>${html}</body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => { try { w.print(); } catch (e) { /* 무시 */ } }, 300);
+  }
+
+  /* ====================== 4. 예산 (+ 전기이월) ====================== */
+  async function viewBudget(m) {
+    const fy = st.budgetFy || fyOf(today());
+    m.innerHTML = `${title('예산')}<div class="fin-panel">불러오는 중…</div>`;
+    let yr;
+    try { yr = await loadYear(st.book, fy); } catch (e) { m.innerHTML = `${title('예산')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
+    const ro = !canManage();
+    const bud = { ...(yr.budget || {}) };
+    let carry = Number(yr.carryIn) || 0;
+    m.innerHTML = `${title('예산')}
+      <div class="fin-note">※ ${esc(bookName(st.book))} · ${fy} 회계연도. 맨 아래 항목에 예산을 넣으면 위 항목은 자동으로 더해집니다. <b>전기이월</b>은 지난 회계연도에서 넘어온 돈입니다.
+        ${ro ? '<br>재정부장·담임목사만 고칠 수 있습니다.' : ''}</div>
+      <table class="fin-form"><tr><th>회계연도</th><td><select class="fi" data-fy>${fySelect(fy)}</select></td>
+        <th>전기이월</th><td><input class="fi fi-amt" data-carry value="${won(carry)}" ${ro ? 'readonly' : ''}> 원
+          ${ro ? '' : '<button class="fb fb-gray fb-sm" data-calc>지난해 결산으로 계산</button>'}</td></tr></table>
+      <div class="fin-budget-grid"><div data-in></div><div data-out></div></div>
+      ${ro ? '' : '<div class="fin-actions"><button class="fb fb-blue fb-big" data-save>저장</button> <b data-tot></b></div>'}${footer()}`;
+    const draw = () => {
+      ['in', 'out'].forEach(kind => {
+        const items = itemsOf(yr, kind), b = budgetOf({ budget: bud }, items);
+        const total = items.filter(it => it.level === 0).reduce((s2, it) => s2 + (b[it.code] || 0), 0);
+        $(kind === 'in' ? '[data-in]' : '[data-out]', m).innerHTML = `<table class="fin-list fin-items"><thead><tr><th>코드</th><th>${kind === 'in' ? '수입' : '지출'} 항목</th><th>예산</th></tr></thead><tbody>
+          ${items.map(it => `<tr style="background:${BG[Math.min(it.level, 3)]}"><td>${esc(it.code)}</td><td class="left">${'　　'.repeat(it.level)}${esc(it.name)}</td>
+            <td class="num">${it.parent ? `<b>${won(b[it.code])}</b>` : `<input class="fi fi-amt" data-b="${esc(it.code)}" value="${bud[it.code] ? won(bud[it.code]) : ''}" ${ro ? 'readonly' : ''}>`}</td></tr>`).join('')}
+          <tr class="total"><td></td><td class="left">${kind === 'in' ? '수입부총계' : '지출부총계'}</td><td class="num">${won(total)}</td></tr></tbody></table>`;
+      });
+      $$('[data-b]', m).forEach(inp => inp.addEventListener('change', () => { const v = Number(digits(inp.value)) || 0; if (v) bud[inp.dataset.b] = v; else delete bud[inp.dataset.b]; setTimeout(redraw, 0); }));
+      $$('[data-b]', m).forEach(inp => inp.addEventListener('input', () => { const v = digits(inp.value); inp.value = v ? won(v) : ''; }));
+      const tin = itemsOf(yr, 'in').filter(it => it.level === 0).reduce((s2, it) => s2 + (budgetOf({ budget: bud }, itemsOf(yr, 'in'))[it.code] || 0), 0);
+      const tout = itemsOf(yr, 'out').filter(it => it.level === 0).reduce((s2, it) => s2 + (budgetOf({ budget: bud }, itemsOf(yr, 'out'))[it.code] || 0), 0);
+      const tot = $('[data-tot]', m);
+      if (tot) tot.innerHTML = `수입 예산 ${won(tin)} · 지출 예산 ${won(tout)} ${tin === tout ? '' : `<span class="fin-bad">(차이 ${won(tin - tout)})</span>`}`;
+    };
+    // 다시 그린 뒤에도 입력하던 칸에 그대로 있도록
+    const redraw = () => { const a = document.activeElement; const f = a && a.dataset ? a.dataset.b : null; draw(); if (f) { const x = $('[data-b="' + f + '"]', m); if (x) x.focus(); } };
+    draw();
+    $('[data-fy]', m).addEventListener('change', e => { st.budgetFy = Number(e.target.value); viewBudget(m); });
+    $('[data-carry]', m).addEventListener('input', e => { const v = digits(e.target.value); e.target.value = v ? won(v) : ''; carry = Number(v) || 0; });
+    $('[data-calc]', m)?.addEventListener('click', async () => {
+      busy(true);
+      try {
+        const R = await buildReport(st.book, fy - 1, ...fyRange(fy - 1));
+        const v = R.exp.rows.find(r => r.code === '999902').T;
+        carry = v; $('[data-carry]', m).value = won(v);
+        toast(`${fy - 1} 회계연도 차기이월 ${won(v)}원을 넣었습니다. [저장]을 눌러 주세요.`);
+      } catch (e) { toast(e.message); } finally { busy(false); }
+    });
+    $('[data-save]', m)?.addEventListener('click', async () => {
+      const { F, db } = await fs();
+      busy(true);
+      try {
+        await F.setDoc(F.doc(db, 'finance', st.book, 'years', String(fy)), { budget: bud, carryIn: carry, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true });
+        delete st.years[st.book + '/' + fy];
+        toast('예산을 저장했습니다'); viewBudget(m);
+      } catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); } finally { busy(false); }
+    });
+  }
+
+  /* ====================== 결재란설정 ====================== */
+  function viewSign(m) {
+    const labels = signLabels().slice();
+    const ro = !canManage();
+    m.innerHTML = `${title('결재란설정')}
+      <div class="fin-note">※ 결산서 위쪽 결재란의 칸 이름입니다. 칸은 2~6개까지 둘 수 있습니다.${ro ? '<br>재정부장·담임목사만 고칠 수 있습니다.' : ''}</div>
+      <table class="fin-form"><tr><th>결재란</th><td data-labels></td></tr></table>
+      ${ro ? '' : '<div class="fin-actions"><button class="fb fb-gray" data-add>칸 더하기</button> <button class="fb fb-gray" data-rm>마지막 칸 빼기</button> <button class="fb fb-gray" data-def>처음대로</button> <button class="fb fb-blue fb-big" data-save>저장</button></div>'}
+      <h3 class="fin-sub">미리 보기</h3><div data-prev></div>${footer()}`;
+    const draw = () => {
+      $('[data-labels]', m).innerHTML = labels.map((l, i) => `<input class="fi" data-l="${i}" value="${esc(l)}" style="width:110px" ${ro ? 'readonly' : ''}>`).join(' ');
+      $$('[data-l]', m).forEach(x => x.addEventListener('input', () => { labels[Number(x.dataset.l)] = x.value.trim(); preview(); }));
+      preview();
+    };
+    const preview = () => { const keep = st.settings.sign; st.settings.sign = labels; $('[data-prev]', m).innerHTML = signBox(); st.settings.sign = keep; };
+    draw();
+    $('[data-add]', m)?.addEventListener('click', () => { if (labels.length < 6) { labels.push(''); draw(); } });
+    $('[data-rm]', m)?.addEventListener('click', () => { if (labels.length > 2) { labels.pop(); draw(); } });
+    $('[data-def]', m)?.addEventListener('click', () => { labels.splice(0, labels.length, ...SIGN_DEFAULT); draw(); });
+    $('[data-save]', m)?.addEventListener('click', async () => {
+      if (labels.some(l => !l)) return toast('빈 칸 이름이 있습니다');
+      const { F, db } = await fs();
+      busy(true);
+      try { await F.setDoc(F.doc(db, 'finance', '_settings'), { sign: labels, updatedAt: nowIso(), updatedBy: FS.email }, { merge: true }); st.settings.sign = labels.slice(); toast('저장했습니다'); }
+      catch (e) { toast(denied(e) ? '권한이 없습니다' : e.message); } finally { busy(false); }
+    });
+  }
+
   /* ====================== 1. 결산월설정 ====================== */
   function viewCloseMonth(m) {
     const cm = Number(st.settings.closeMonth) || 12;
@@ -899,7 +1133,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         ${ro ? '' : `<td><button class="fb fb-gray fb-sm" data-up>▲</button> <button class="fb fb-gray fb-sm" data-down>▼</button></td><td><button class="fin-ico del" data-rm>✖</button></td>`}</tr>`).join('');
       $$('[data-i]', m).forEach(tr => {
         const i = Number(tr.dataset.i);
-        $$('[data-k]', tr).forEach(inp => inp.addEventListener('change', () => { rows[i][inp.dataset.k] = inp.dataset.k === 'level' ? Number(inp.value) : inp.value.trim(); draw(); }));
+        $$('[data-k]', tr).forEach(inp => inp.addEventListener('change', () => { rows[i][inp.dataset.k] = inp.dataset.k === 'level' ? Number(inp.value) : inp.value.trim(); setTimeout(draw, 0); }));
         $('[data-up]', tr)?.addEventListener('click', () => { if (i > 0) { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); } });
         $('[data-down]', tr)?.addEventListener('click', () => { if (i < rows.length - 1) { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; draw(); } });
         $('[data-rm]', tr)?.addEventListener('click', () => { if (confirm(`‘${rows[i].name}’ 항목을 지울까요? (이미 이 코드로 입력한 기록은 그대로 남습니다)`)) { rows.splice(i, 1); draw(); } });
@@ -1051,7 +1285,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   }
 
   window.GyojeokFinance = {
-    start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; shell(); },
+    start(opts) { O = opts; FS = null; st.years = {}; st.dir = null; st.donors = null; st.rec = null; st.srch = null; st.rep = null; shell(); },
     refresh() { if (O && $('#finMain') && st.view === 'install') render(); },
     _t: { weekOf, fyOf, parseDay }      // 시험용
   };
