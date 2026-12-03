@@ -40,7 +40,7 @@
     ['family', '가족단위검색(기부금증명서)'], ['sign', '결재란설정']
   ];
   const MENU_YEAR = [['closeMonth', '1.결산월설정'], ['incomeItems', '2.수입항목설정'], ['expenseItems', '3.지출항목설정'], ['budget', '4.예산']];
-  const MENU_ADMIN = [['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '사용자 권한 관리', 'owner'], ['password', '비밀번호 바꾸기', 'idlogin'], ['security', '보안 점검'], ['install', '휴대폰 홈 화면에 추가']];
+  const MENU_ADMIN = [['guide', '📖 사용 설명서'], ['dir', '교인 찾기'], ['import', '옛 자료 가져오기', 'manage'], ['roles', '사용자 권한 관리', 'owner'], ['password', '비밀번호 바꾸기', 'idlogin'], ['security', '보안 점검'], ['theme', '화면 테마'], ['install', '휴대폰 홈 화면에 추가']];
   const STAGE = {};
   const PAY_CHANNELS = ['계좌이체', '현금', '카드', '자동이체'];
   const SIGN_DEFAULT = ['담임목사', '재정부장', '회계', '결제자'];
@@ -253,7 +253,7 @@
     const item = ([k, label, need]) => (need === 'owner' && !isOwner()) || (need === 'manage' && !canManage()) || (need === 'idlogin' && !(O.fb.isIdLogin && O.fb.isIdLogin())) ? '' :
       `<li><a href="#" data-go="${k}" class="${st.view === k ? 'on' : ''}">${esc(label)}</a></li>`;
     $('#root').innerHTML = `
-      <div class="fin">
+      <div class="fin" data-ftheme="${finTheme()}">
         <aside class="fin-side">
           <div class="fin-box fin-user">
             <div><b>${esc(O.me.name)}</b>님, 로그인하셨습니다.<div class="fin-role">${esc(roleName(O.me.finRole))}</div></div>
@@ -261,7 +261,7 @@
               ${O.onBack ? '<button class="fb fb-blue" data-back>교적으로</button>' : ''}
               <button class="fb fb-blue" data-out>로그아웃</button>
             </div>
-            <button class="fb fb-gray" data-newtab>새탭에서 열기</button>
+            <div class="fin-btns"><button class="fb fb-gray" data-newtab>새탭에서 열기</button><button class="fb fb-gray" data-go="guide">📖 설명서</button></div>
             <label class="fin-book">재정종류 : <select data-book></select></label>
           </div>
           <div class="fin-box">
@@ -307,11 +307,11 @@
   function render() {
     const m = $('#finMain');
     if (!m) return;
-    if (!st.books.length && !['dir', 'roles', 'password', 'security', 'install', 'donors'].includes(st.view)) {
+    if (!st.books.length && !['dir', 'roles', 'password', 'guide', 'theme', 'security', 'install', 'donors'].includes(st.view)) {
       m.innerHTML = `${title('재정')}<div class="fin-panel">아직 회계가 만들어지지 않았습니다. 재정부장이나 담임목사가 재정 화면을 한 번 열면 기본 회계가 만들어집니다.</div>${footer()}`;
       return;
     }
-    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, password: viewPassword, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
+    const views = { import: viewImport, expense: viewExpense, journal: m2 => viewLedger(m2, 'journal'), cashbook: m2 => viewLedger(m2, 'cash'), family: viewFamily, period: viewReport, budget: viewBudget, sign: viewSign, income: viewIncome, incomeSearch: viewSearch, incomeItems: m2 => viewItems(m2, 'in'), expenseItems: m2 => viewItems(m2, 'out'), closeMonth: viewCloseMonth, password: viewPassword, guide: viewGuide, theme: viewTheme, dir: viewDir, donors: viewDonors, security: viewSecurity, install: viewInstall };
     if (st.view === 'roles' && isOwner()) return viewRoles(m);
     if (views[st.view]) return views[st.view](m);
     const all = MENU_MAIN.concat(MENU_YEAR, MENU_ADMIN);
@@ -2358,6 +2358,147 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       catch (e) { toast(e.message); }
       finally { busy(false); }
     });
+  }
+
+  /* ---------- 화면 테마 (이 기기에만) ---------- */
+  const FIN_THEMES = [
+    ['classic', '기본 (예전 프로그램)', '#337ab7'], ['navy', '남색', '#1f3a68'], ['forest', '숲 (초록)', '#2e7d4f'],
+    ['wine', '와인 (자주)', '#8e2a4a'], ['sunset', '노을 (갈색)', '#b5651d'], ['slate', '차분한 회색', '#4a5868']
+  ];
+  const finTheme = () => { const t = ls.get('gj_fin_theme', 'classic'); return FIN_THEMES.some(x => x[0] === t) ? t : 'classic'; };
+  function applyTheme() { const f = $('.fin'); if (f) f.dataset.ftheme = finTheme(); }
+  function viewTheme(m) {
+    const cur = finTheme();
+    m.innerHTML = `${title('화면 테마')}
+      <div class="fin-note">※ 메뉴·단추·표 머리의 색만 바뀝니다. 결산서와 인쇄물의 색은 그대로입니다. 테마는 <b>이 기기에만</b> 적용됩니다.</div>
+      <div class="fin-themes">${FIN_THEMES.map(([k, l, c]) => `<button class="fin-theme ${cur === k ? 'on' : ''}" data-ft="${k}">
+        <span class="fin-theme-sw" style="background:${c}"></span><b>${esc(l)}</b>${cur === k ? '<span class="fin-ok">✔ 지금 쓰는 테마</span>' : ''}</button>`).join('')}</div>${footer()}`;
+    $$('[data-ft]', m).forEach(b => b.addEventListener('click', () => { ls.set('gj_fin_theme', b.dataset.ft); applyTheme(); viewTheme(m); toast('테마를 바꿨습니다'); }));
+  }
+
+  /* ---------- 사용 설명서 ---------- */
+  function viewGuide(m) {
+    const T = [
+      ['g-start', '1. 처음 들어가기'], ['g-look', '2. 화면 둘러보기'], ['g-income', '3. 헌금(수입) 입력하기'], ['g-fix', '4. 잘못 넣은 것 고치기·지우기'],
+      ['g-search', '5. 수입 찾아보기'], ['g-out', '6. 지출 입력하기'], ['g-report', '7. 결산서·분개장·현금출납장'], ['g-family', '8. 가족단위검색·기부금 영수증'],
+      ['g-noid', '9. 교인이 아닌 분의 헌금 (무아이디 0번)'], ['g-year', '10. 1년에 한 번 하는 설정 (재정부장)'], ['g-users', '11. 사용자 권한 관리 (담임목사)'],
+      ['g-phone', '12. 휴대폰·테마·로그아웃'], ['g-faq', '13. 자주 묻는 질문']
+    ];
+    const badge = t => `<span class="fin-gbadge">${t}</span>`;
+    m.innerHTML = `${title('사용 설명서')}
+      <div class="fin-actions" style="justify-content:flex-start"><button class="fb fb-blue" data-gprint>설명서 인쇄</button></div>
+      <div class="fin-guide">
+        <div class="fin-gbox"><b>이 프로그램은 지금까지 쓰던 재정 프로그램(디모데)과 같은 모양으로 만들었습니다.</b><br>
+          메뉴 이름과 입력 순서가 거의 같으니, 하던 대로 하시면 됩니다. 다른 점만 잘 읽어 주세요.
+          <ul><li><b>로그인</b>: 담임목사님께 받은 <b>아이디·비밀번호</b> 또는 <b>구글 계정</b>으로 들어옵니다.</li>
+          <li><b>이름으로 입력</b>합니다. 교인 번호(ID)를 외울 필요가 없습니다.</li>
+          <li>저장하면 <b>바로 서버에 올라가서</b>, 다른 분의 컴퓨터·휴대폰에서도 같은 내용이 보입니다.</li></ul></div>
+        <div class="fin-gtoc"><b>차례</b>${T.map(([id, t]) => `<a href="#" data-gto="${id}">${esc(t)}</a>`).join('')}</div>
+
+        <h3 id="g-start">1. 처음 들어가기</h3>
+        <ol><li>담임목사님께 받은 <b>앱 주소</b>를 엽니다. (크롬·삼성 인터넷 권장. 카카오톡 안에서 열리면 오른쪽 위 ⋮ → <b>다른 브라우저로 열기</b>)</li>
+          <li><b>아이디</b>와 <b>비밀번호</b>를 넣고 [아이디로 로그인]을 누릅니다.<br>구글 계정을 받으신 분은 아래 [Google 계정으로 로그인]을 누릅니다.</li>
+          <li>처음 들어오면 왼쪽 메뉴 아래 <b>비밀번호 바꾸기</b>에서 나만 아는 비밀번호로 바꿉니다. (6자 이상)</li>
+          <li><b>한 번 로그인하면 그 기기에서는 다음부터 바로 들어가집니다.</b> 교회 사무실처럼 여럿이 쓰는 컴퓨터에서는 다 쓰고 꼭 <b>로그아웃</b>을 누르세요.</li></ol>
+        <p class="fin-gtip">권한에 따라 보이는 메뉴가 다릅니다. <b>회계</b>는 입력·조회, <b>재정부장</b>은 설정까지, <b>담임목사</b>는 사용자 관리까지 보입니다.</p>
+
+        <h3 id="g-look">2. 화면 둘러보기</h3>
+        <ul><li><b>왼쪽 위 ‘재정종류’</b>: 일반회계·건축회계·선교회계·장학회계·특별회계 중 지금 다룰 회계를 고릅니다. <b>입력하기 전에 꼭 확인하세요.</b></li>
+          <li><b># 주요 메뉴</b>: 수입기록, 수입검색, 지출기록, 결산(기간단위검색), 분개장, 현금출납장, 가족단위검색(기부금 영수증), 결재란</li>
+          <li><b># 1년에 1회 설정</b>: 결산월, 수입·지출 항목, 예산 ${badge('재정부장')}</li>
+          <li><b># 관리</b>: 교인 찾기, 사용 설명서, 화면 테마, 휴대폰 홈 화면에 추가 등</li></ul>
+
+        <h3 id="g-income">3. 헌금(수입) 입력하기 — <small>5.수입(헌금)기록</small></h3>
+        <ol><li><b>날짜</b>: 노란 칸에 <b>20261206</b>처럼 8자리로 넣습니다. 오늘 날짜가 미리 들어 있습니다.<br>
+            날짜를 넣으면 <b>몇째 주</b>가 자동으로 들어갑니다. (그 주의 주일이 그 달 몇째 주일인지로 셈) 필요하면 직접 바꿀 수 있습니다.</li>
+          <li><b>수입항목</b>: 목록에서 고르거나, 노란 칸에 항목명(예: 십일조)이나 코드를 치면 자동으로 골라집니다.</li>
+          <li><b>입금구분</b>: 오프라인(헌금함·현금) / 온라인(계좌) 중 고릅니다.</li>
+          <li><b>이름</b>: 이름 칸에 이름을 치고 <b>Enter</b>(또는 [검색])를 누르면 아래에 사람 목록이 뜹니다. 맞는 분을 누릅니다.<br>
+            같은 이름이 여럿이면 <b>ID 번호와 세대주 이름</b>을 보고 고르세요. ID를 아시면 ‘ID’를 고르고 번호로 찾아도 됩니다.</li>
+          <li><b>금액</b>: 숫자를 넣습니다. 빨리 넣는 방법이 예전과 같습니다.<br>
+            <span class="fin-gkey">5 R</span> → 500 · <span class="fin-gkey">5 T</span> → 5,000 · <span class="fin-gkey">5 Y</span> → 50,000<br>
+            금액 옆 ₩1,000 / ₩10,000 단위를 고르면 ‘5’만 쳐도 5,000 / 50,000이 됩니다.</li>
+          <li><b>배우자 ‘함께’</b>를 체크하면 부부 이름으로 함께 적힙니다. 비고는 필요할 때만 씁니다.</li>
+          <li><b>💾 저장</b>을 누르거나 금액 칸에서 <b>Enter</b>를 누르면 저장됩니다. 아래 목록에 바로 나타납니다.</li></ol>
+        <p class="fin-gtip"><b>빨리 넣는 요령</b><br>
+          · <b>비고·금액·이름 입력값 유지</b>를 체크하면 저장한 뒤에도 그 칸이 지워지지 않습니다. (같은 금액을 여러 분 넣을 때)<br>
+          · <b>이름 선택 후 바로 저장</b>을 체크하면 이름을 고르는 순간 저장됩니다. (금액을 유지해 둘 때 편함)<br>
+          · <b>다중 입력하기</b>: 날짜·항목이 같은 헌금을 여러 줄로 한꺼번에 넣고 [모두 저장]합니다.<br>
+          · <b>엑셀일괄입력</b>: 온라인 헌금처럼 엑셀로 받은 목록을 한꺼번에 넣습니다. [보기 파일 내려받기]로 모양을 확인하세요.</p>
+
+        <h3 id="g-fix">4. 잘못 넣은 것 고치기·지우기</h3>
+        <ol><li>수입기록 화면 위쪽 <b>기간검색</b>에 날짜를 넣고 [검색]을 누르면 그 기간의 입력 목록이 나옵니다.</li>
+          <li>고칠 줄의 <b>✔(수정)</b>을 누르면 위 입력칸으로 올라옵니다. 고친 뒤 <b>💾 수정 저장</b>을 누릅니다. 그만두려면 [수정 취소].</li>
+          <li>지울 줄의 <b>✖(삭제)</b>를 누르고 확인합니다.</li></ol>
+        <p class="fin-gtip">고치거나 지운 기록은 <b>누가 언제 했는지</b> 따로 남습니다. 지운 줄도 완전히 사라지지 않고 ‘지움’ 표시만 되므로 안심하셔도 됩니다.</p>
+
+        <h3 id="g-search">5. 수입 찾아보기 — <small>6.수입검색</small></h3>
+        <ul><li>기간·수입항목·입금구분·이름(ID)으로 찾습니다. 비워 두면 전체입니다.</li>
+          <li><b>보기</b>에서 항목별·사람별·주별·달별·입금구분별 합계로 묶어 볼 수 있습니다.</li>
+          <li>[엑셀실행]·[CSV]로 내려받고, [인쇄]로 뽑습니다.</li></ul>
+
+        <h3 id="g-out">6. 지출 입력하기 — <small>7.지출기록 및 검색</small></h3>
+        <ol><li>날짜를 넣습니다. 지출은 <b>‘주’를 직접 고릅니다.</b></li>
+          <li>지출항목, 지급구분(계좌이체·현금·카드·자동이체), 지급처, 금액, 비고를 넣고 <b>💾 저장</b>.</li>
+          <li>고치기·지우기와 엑셀일괄입력은 수입과 같습니다.</li></ol>
+
+        <h3 id="g-report">7. 결산서·분개장·현금출납장</h3>
+        <ul><li><b>기간단위검색(결산)</b>: 회계년도와 기간을 고르고 [검색]. 예전 결산서와 같은 모양·같은 계산(이전결산누계·기간결산·결산누계·예산 대비 %·차액·전기이월·차기이월)으로 나옵니다.
+            [기간선택]을 누르면 이번 달·지난 달·분기·상반기 같은 기간을 한 번에 고를 수 있습니다.</li>
+          <li><b>분개장검색</b>: 날짜 순서로 수입·지출을 한 줄씩 봅니다.</li>
+          <li><b>현금출납장</b>: 날짜별 들어온 돈, 나간 돈, 남은 돈(잔액)을 봅니다.</li>
+          <li>모두 [인쇄]와 [엑셀 저장]이 됩니다. 결산서에는 <b>결재란</b>이 함께 나옵니다. (결재란설정에서 칸 이름을 정함)</li></ul>
+
+        <h3 id="g-family">8. 가족단위검색·기부금 영수증</h3>
+        <ol><li>회계년도(또는 기간)를 고르고 <b>헌금인</b>에 이름을 넣어 찾습니다.</li>
+          <li>개인 / 배우자 포함 / 가족 포함 합계가 함께 나옵니다. 신앙세대주가 다르게 묶였으면 [세대주맞추기]를 씁니다.</li>
+          <li>[기부금납입증명서 인쇄]를 누르면 영수증 양식이 나옵니다. <b>주민등록번호와 주소는 인쇄할 때만 그 자리에서 넣습니다.</b> 서버 어디에도 저장되지 않습니다.</li>
+          <li>발급한 영수증은 번호와 함께 목록에 남습니다. 잘못 발급한 것은 ${badge('재정부장')}이 폐기할 수 있습니다.</li></ol>
+
+        <h3 id="g-noid">9. 교인이 아닌 분의 헌금 (무아이디 0번)</h3>
+        <ul><li>이름을 찾았는데 목록에 없으면, 목록 아래 <b>[무아이디(0번)로 이름만 적기]</b>를 누릅니다. 이름만 적힌 채로 저장됩니다.</li>
+          <li>나중에 그분이 교인으로 등록되면, 교적에서 ID가 자동으로 붙습니다. 그 뒤 가족단위검색에서 <b>‘보류(무ID)’</b> 또는 <b>[무ID검색]</b>으로 그 이름의 기록을 찾아 새 ID로 고쳐 주면 됩니다.</li></ul>
+
+        <h3 id="g-year">10. 1년에 한 번 하는 설정 ${badge('재정부장')}</h3>
+        <ul><li><b>1.결산월설정</b>: 회계년도가 끝나는 달 (보통 12월). 회계를 새로 만들거나 이름을 바꾸는 것도 여기서 합니다.</li>
+          <li><b>2.수입항목설정 / 3.지출항목설정</b>: 항목을 더하고, 이름을 바꾸고, ▲▼로 순서를 옮깁니다. 이미 쓴 항목은 지우지 말고 이름만 바꾸세요.</li>
+          <li><b>4.예산</b>: 항목마다 예산을 넣습니다. [지난해 결산으로 계산]을 누르면 지난해 실제 금액으로 미리 채워집니다. 전기이월(지난해에서 넘어온 돈)도 여기서 넣습니다.</li>
+          <li>새 해가 되면 지난해 항목표가 그대로 복사되어 시작됩니다.</li></ul>
+
+        <h3 id="g-users">11. 사용자 권한 관리 ${badge('담임목사')}</h3>
+        <p>설정 → <b>사용자 관리</b> (또는 재정 왼쪽 메뉴 → <b>사용자 권한 관리</b>)에서 합니다.</p>
+        <ol><li><b>교인 이름</b>에 이름을 치면 아래에 교인 단추가 뜹니다. 그 단추를 눌러 교인을 고릅니다. (‘교인 연결됨’이 보이면 됨)</li>
+          <li><b>로그인 방법</b>을 고릅니다.<br>
+            · <b>아이디·비밀번호</b>: 아이디는 이름으로 자동으로 채워집니다. (같은 이름이 있으면 ‘김재원2’처럼) 처음 비밀번호도 자동으로 만들어지며, [새로 만들기]로 바꿀 수 있습니다.<br>
+            · <b>구글 계정</b>: 그분의 구글 이메일(gmail)을 넣습니다.</li>
+          <li><b>권한</b>을 고릅니다.
+            <table class="fin-list fin-gtable"><thead><tr><th>맡은 일</th><th>교적 권한</th><th>재정 권한</th></tr></thead><tbody>
+              <tr><td>재정부 회계</td><td>없음</td><td>회계</td></tr><tr><td>재정부장</td><td>없음</td><td>재정부장</td></tr>
+              <tr><td>교역자</td><td>교역자</td><td>회계 또는 재정부장 (재정을 안 보면 없음)</td></tr></tbody></table></li>
+          <li><b>[아이디 만들고 저장]</b>을 누릅니다. 그 순간 아이디가 만들어지고, 화면 위에 초록 테두리로 <b>알림 글</b>(주소·아이디·처음 비밀번호)이 나옵니다.</li>
+          <li><b>[알림 글 복사]</b>를 눌러 카카오톡으로 그분께 보냅니다. <b>이 화면을 벗어나면 비밀번호는 다시 볼 수 없으니</b> 꼭 먼저 보내세요.</li></ol>
+        <ul><li>권한을 바꾸려면 아래 목록에서 [수정] → 고친 뒤 [고친 대로 저장].</li>
+          <li>그만두신 분은 [수정] → <b>사용</b> 체크를 끄고 저장. 바로 못 들어오며, 입력한 기록은 그대로 남습니다.</li>
+          <li><b>비밀번호를 잊으셨을 때</b>: 담임목사도 남의 비밀번호를 바꿀 수 없습니다. 옛 아이디의 사용을 끄고, 새 아이디(예: 김재원2)를 만들어 드리세요.</li></ul>
+
+        <h3 id="g-phone">12. 휴대폰·테마·로그아웃</h3>
+        <ul><li><b>휴대폰 홈 화면에 추가</b> 메뉴의 안내대로 하면 앱처럼 아이콘이 생깁니다.</li>
+          <li><b>화면 테마</b>에서 메뉴·단추 색을 6가지 중에 고릅니다. (이 기기에만 적용)</li>
+          <li><b>새탭에서 열기</b>로 화면을 두 개 띄워 하나는 입력, 하나는 검색에 쓸 수 있습니다.</li>
+          <li>왼쪽 위 <b>로그아웃</b>. 공용 컴퓨터에서는 꼭 누르세요.</li></ul>
+
+        <h3 id="g-faq">13. 자주 묻는 질문</h3>
+        <dl class="fin-gfaq">
+          <dt>Q. 아이디나 비밀번호가 맞지 않는다고 나와요.</dt><dd>아이디는 띄어쓰기 없이 받은 그대로(한글이면 한글로) 넣습니다. 여러 번 틀리면 몇 분간 막히니 잠시 뒤 다시 하세요. 그래도 안 되면 담임목사님께 새 아이디를 받으세요.</dd>
+          <dt>Q. ‘허락되어 있지 않습니다’라고 나와요.</dt><dd>권한이 아직 없거나 사용이 중지된 계정입니다. 담임목사님께 말씀해 주세요.</dd>
+          <dt>Q. 사람을 찾았는데 안 나와요.</dt><dd>성이나 이름 일부만 쳐 보세요. 그래도 없으면 교인 등록이 안 된 분이니 ‘무아이디(0번)로 이름만 적기’를 씁니다.</dd>
+          <dt>Q. 다른 회계에 잘못 넣었어요.</dt><dd>그 회계를 ‘재정종류’에서 고른 뒤 그 줄을 ✖로 지우고, 맞는 회계로 바꿔 다시 넣습니다.</dd>
+          <dt>Q. 인터넷이 잠깐 끊겼는데 저장됐나요?</dt><dd>목록에 보이면 저장된 것입니다. 연결이 돌아오면 서버에 자동으로 올라갑니다. 걱정되면 화면을 새로고침해서 목록을 확인하세요.</dd>
+          <dt>Q. 화면이 이상하거나 새 기능이 안 보여요.</dt><dd>새로고침(PC는 Ctrl+Shift+R)을 해 보세요.</dd>
+        </dl>
+      </div>${footer()}`;
+    $$('[data-gto]', m).forEach(a => a.addEventListener('click', e => { e.preventDefault(); const t = document.getElementById(a.dataset.gto); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }));
+    $('[data-gprint]', m).addEventListener('click', () => window.print());
   }
 
   /* ---------- 보안 점검: 교적 원본이 정말 막혀 있는지 직접 읽어 봄 ---------- */
