@@ -107,6 +107,7 @@
     home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
     cross: '<line x1="12" y1="2" x2="12" y2="22"/><line x1="5" y1="8" x2="19" y2="8"/>',
+    wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-5a3 3 0 0 0 0 6h5a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1z"/><circle cx="16.5" cy="12" r=".6" fill="currentColor"/>',
     refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'
   };
@@ -439,7 +440,7 @@
       <div class="app">
         <header class="topbar"><div class="topbar-in">
           <h1>${esc(S.settings.churchName)}<small>교적·재정</small></h1>
-          ${S.me && S.me.finRole ? `<button class="fin-chip" data-fin>${icon('cross')} 재정</button>` : ''}
+          ${S.me && S.me.finRole ? `<button class="fin-chip" data-fin title="재정 관리 열기">${icon('wallet')}<span>재정</span></button>` : ''}
           ${DEMO ? '<span class="demo-badge">데모</span>' : `<span class="me-chip">${esc(S.me.name)}</span>`}
         </div></header>
         <main id="view"></main>
