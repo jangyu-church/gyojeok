@@ -307,8 +307,8 @@
   function slimTable(t) {
     if (t.dataset.slim) return;
     t.dataset.slim = '1';
-    const hs = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
-    const kind = h => XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
+    const ths = [...t.querySelectorAll('thead th')], hs = ths.map(th => th.dataset.keep ? '#' + th.textContent.trim() : th.textContent.trim());
+    const kind = h => h[0] === '#' ? 'c-txt' : XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
     const tops = topNames();
     t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => {
       if (i >= hs.length) return;
@@ -402,7 +402,7 @@
     btn.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) document.addEventListener('click', () => { menu.hidden = true; }, { once: true }); });
     $$('[data-p]', menu).forEach(b => b.addEventListener('click', () => { menu.hidden = true; onPick(periodOf(b.dataset.p)); }));
   }
-  const segHtml = t => t.split(' · ').map(x => `<span class="fin-nw">${esc(x)}</span>`).join(' · ');
+  const segHtml = t => t.split(' · ').map(x => { const m = x.match(/^(\D+?) (-?[\d,]+)$/); return m ? `<span class="fin-nw" data-k="${esc(m[1])}"><small>${esc(m[1])}</small> <b>${esc(m[2])}</b></span>` : `<span class="fin-nw">${esc(x)}</span>`; }).join('');
   const periodHtml = () => `<i class="fin-br"></i><span class="fin-pwrap"><button class="fb fb-blue" data-pbtn>기간선택</button>
     <span class="fin-pmenu" data-pmenu hidden>${PERIODS.map(([k, l]) => `<button type="button" data-p="${k}">${l}</button>`).join('')}</span></span>`;
 
@@ -1689,7 +1689,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           ? `<select class="fi" data-view><option value="each" ${s.view === 'each' ? 'selected' : ''}>건별</option><option value="day" ${s.view === 'day' ? 'selected' : ''}>일별 합계</option></select>`
           : `<select class="fi" data-kind><option value="all" ${s.kind === 'all' ? 'selected' : ''}>수입·지출</option><option value="in" ${s.kind === 'in' ? 'selected' : ''}>수입만</option><option value="out" ${s.kind === 'out' ? 'selected' : ''}>지출만</option></select>`}</td>
         <th>재정종류</th><td><b>${esc(bookName(st.book))}</b></td></tr></table>
-      <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-gray" data-print>인쇄</button> <button class="fb fb-green" data-xls>엑셀 저장</button> <button class="fb fb-gray" data-csv>CSV</button> <b data-count></b></div>
+      <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-gray" data-print>인쇄</button> <button class="fb fb-green" data-xls>엑셀 저장</button> <button class="fb fb-gray" data-csv>CSV</button> <b data-count class="fin-sumgrid"></b></div>
       <div class="fin-report" data-out><div class="fin-panel">기간을 고르고 [검색]을 눌러 주세요.</div></div>${footer()}`;
     const el = x => $(x, m);
     let table = null;
@@ -1736,9 +1736,14 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           table = { head, rows };
           el('[data-count]').innerHTML = segHtml(`${inP.length}건 · 전기이월 ${won(open)} · 수입 ${won(inS)} · 지출 ${won(outS)} · 잔액 ${won(bal)}`);
         }
+        const mobAt = h => mode === 'cash' && h.t === '잔액' ? '<th class="mobcol">금액</th>' : '';
         el('[data-out]').innerHTML = `<p>회계년도 : ${s.fy}년, 기간 : ${compact(a)}~${compact(b)} · ${esc(bookName(st.book))} ${label.replace('검색', '')}</p>
-          <table class="fin-list fin-ledger fin-entries"><thead><tr>${table.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
-          ${table.rows.map((row, i) => `<tr class="${i === table.rows.length - 1 || (mode === 'cash' && i === 0) ? 'total' : ''}">${row.map((v, j) => `<td class="${table.head[j].num ? 'num' : ['계정과목', '적요'].includes(table.head[j].t) ? 'left' : ''}">${esc(table.head[j].num && v !== '' ? won(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+          <table class="fin-list fin-ledger fin-entries fl-${mode}"><thead><tr>${table.head.map(h => mobAt(h) + `<th${['수입', '지출'].includes(h.t) ? ' class="ldx"' : ''}${mode === 'journal' && h.t === '적요' ? ' data-keep="1"' : ''}>${h.t}</th>`).join('')}${mode === 'journal' ? '<th class="mobcol">금액</th>' : ''}</tr></thead><tbody>
+          ${table.rows.map((row, i) => { const last = i === table.rows.length - 1, inV = row[table.head.findIndex(h => h.t === '수입')], outV = row[table.head.findIndex(h => h.t === '지출')];
+            const has = v => v !== '' && v != null, net = (Number(inV) || 0) - (Number(outV) || 0);
+            const mob = (last && mode === 'journal') || (!has(inV) && !has(outV)) ? '' : net >= 0 ? `<span class="amt-in">+${won(net)}</span>` : `<span class="amt-out">−${won(-net)}</span>`;
+            const mobTd = `<td class="mobcol num">${mob}</td>`;
+            return `<tr class="${last || (mode === 'cash' && i === 0) ? 'total' : ''}${last && mode === 'journal' ? ' jtotal' : ''}">${row.map((v, j) => (mode === 'cash' && table.head[j].t === '잔액' ? mobTd : '') + `<td class="${table.head[j].num ? 'num' : ['계정과목', '적요'].includes(table.head[j].t) ? 'left' : ''}${['수입', '지출'].includes(table.head[j].t) ? ' ldx' : ''}">${esc(table.head[j].num && v !== '' ? won(v) : v)}</td>`).join('')}${mode === 'journal' ? mobTd : ''}</tr>`; }).join('')}</tbody></table>`;
       } catch (e) { toast(e.message); } finally { busy(false); }
     };
     el('[data-go2]').addEventListener('click', run);
