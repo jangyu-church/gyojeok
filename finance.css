@@ -478,3 +478,11 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-filter select.fi-item { flex: 1 1 100%; }
   .fin-filter input[data-fq] { flex: 1 1 100%; width: auto !important; }
 }
+
+/* 설명서 안의 표: 휴대폰에서 글이 줄바꿈되어 칸 안에 다 보이게 */
+.fin-guide h4 { font-size: 15.5px; margin: 16px 0 6px; color: var(--fin-ink); }
+@media (max-width: 640px) {
+  .fin-guide .fin-gtable { width: 100%; table-layout: fixed; }
+  .fin-guide .fin-gtable th, .fin-guide .fin-gtable td { white-space: normal !important; word-break: keep-all; overflow-wrap: anywhere; text-align: left; padding: 6px 8px; font-size: 13.5px; line-height: 1.5; vertical-align: top; }
+  .fin-guide .fin-gtable th:first-child, .fin-guide .fin-gtable td:first-child { width: 30%; font-weight: 700; }
+}
