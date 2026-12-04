@@ -515,3 +515,25 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 .fin-attview .fin-attbody a.fb { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; padding: 10px 18px; font-size: 14px; text-decoration: none; }
 .fin-attview .fin-attbody a.fb-blue { background: var(--fin-blue) !important; color: #fff !important; }
 .fin-attview .fin-attbody a.fb-gray { background: #eee !important; color: #333 !important; border: 1px solid #ccc; }
+
+/* 주별·월별 집계표 */
+.fin-aggh { margin: 14px 0 6px; font-size: 15px; color: var(--fin-ink); }
+.fin-aggwrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.fin-agg { width: 100%; }
+.fin-agg th, .fin-agg td { white-space: nowrap; padding: 4px 6px; }
+.fin-agg td.left { min-width: 180px; }
+.fin-agg tr.total td { font-weight: 700; background: var(--fin-th); }
+@media (max-width: 640px) {
+  .fin-aggwrap .fin-agg { display: table; width: max-content; min-width: 100%; }
+  .fin-agg td.left, .fin-agg th:first-child { position: sticky; left: 0; z-index: 1; background: #fff; min-width: 0; max-width: 130px; overflow: hidden; text-overflow: ellipsis; box-shadow: 2px 0 3px rgba(0,0,0,.08); }
+  .fin-agg tr.total td.left { background: var(--fin-th); }
+  .fin-agg th:first-child { background: var(--fin-th); }
+  .fin-agg th, .fin-agg td { font-size: 13px; }
+}
+.ag-short { display: none; }
+.fin-agg td.ag-zero { color: #bbb; }
+@media (max-width: 640px) {
+  .fin-agg td.left { white-space: nowrap !important; }
+  .fin-agg .ag-long { display: none; }
+  .fin-agg .ag-short { display: inline; }
+}
