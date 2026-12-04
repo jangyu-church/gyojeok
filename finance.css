@@ -554,3 +554,8 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 @media (max-width: 640px) { .fin-drillhead { top: -12px; margin: -14px -12px 6px; padding: 12px; } }
 /* 집계표: 금액 크기 → 색 농도 */
 @media (max-width: 640px) { .fin-agg td.ag-heat { background: rgba(37, 99, 235, var(--h, 0)); } }
+
+/* 수입검색 정렬 */
+.fin-sortbar { display: inline-flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-right: 8px; }
+.fin-sortone { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.fin-sortone b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--fin-th); font-size: 12px; }

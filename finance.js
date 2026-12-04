@@ -925,9 +925,37 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
 
   /* ====================== 6. 수입검색 ====================== */
   const GROUPS = [['list', '목록'], ['item', '항목별 합계'], ['person', '개인별 합계'], ['week', '주별 합계'], ['month', '월별 합계'], ['channel', '입금구분별 합계']];
+  // 수입검색 정렬: 날짜 · 코드 · 이름(ㄱㄴㄷ) · 금액 · 항목(이름) · 입력순
+  const SORT_KEYS = [['date', '날짜'], ['code', '코드'], ['name', '이름'], ['amount', '금액'], ['item', '항목'], ['input', '입력순']];
+  const tsOf = e => { const c = e.createdAt; return !c ? 0 : typeof c.toMillis === 'function' ? c.toMillis() : c.seconds ? c.seconds * 1000 : (typeof c === 'number' ? c : Date.parse(c) || 0); };
+  function sortEntries(list, keys, yr) {
+    const ko = (a, b) => a === b ? 0 : !a ? 1 : !b ? -1 : a.localeCompare(b, 'ko');
+    const val = {
+      date: e => e.date || '', code: e => String(e.code || ''), amount: e => Number(e.amount) || 0, input: e => tsOf(e),
+      name: e => whoOf(e).name || '', item: e => itemPath(st.years[st.book + '/' + e.fy] || yr, e.code) || e.itemName || ''
+    };
+    const cmp = {
+      date: (a, b) => a.localeCompare(b), code: (a, b) => a.localeCompare(b), amount: (a, b) => a - b, input: (a, b) => a - b, name: ko, item: ko
+    };
+    const ks = (keys || []).filter(k => k[0] && val[k[0]]);
+    const memo = new Map(list.map(e => [e, ks.map(([k]) => val[k](e))]));
+    list.sort((a, b) => {
+      const va = memo.get(a), vb = memo.get(b);
+      for (let i = 0; i < ks.length; i++) {
+        const [k, d] = ks[i];
+        let r = cmp[k](va[i], vb[i]);
+        // 이름·항목이 빈 것은 오름·내림 상관없이 맨 뒤
+        if ((k === 'name' || k === 'item') && (!va[i] || !vb[i])) { if (r) return r; continue; }
+        if (r) return d === 'desc' ? -r : r;
+      }
+      return tsOf(a) - tsOf(b) || String(a.id).localeCompare(String(b.id));
+    });
+    return list;
+  }
   async function viewSearch(m) {
     if (!st.srch) { const [from, to] = periodOf('month'); st.srch = { from, to, code: '', q: '', channel: '', memo: '', group: 'list', list: [], searched: false, fy: fyOf(today()) }; }
     const s = st.srch;
+    if (!s.sort) s.sort = ls.get('gj_fin_sort', null) || [['date', 'desc'], ['input', 'desc'], ['', 'asc']];
     m.innerHTML = `${title('수입검색')}<div class="fin-panel">불러오는 중…</div>`;
     let yr;
     try { [yr] = await Promise.all([loadYear(st.book, s.fy), loadPeople()]); } catch (e) { m.innerHTML = `${title('수입검색')}<div class="fin-panel fin-err">${esc(e.message)}</div>`; return; }
@@ -940,6 +968,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           <th>입금구분</th><td><select class="fi" data-ch><option value="">전체</option>${CHANNELS.map(c => `<option ${c === s.channel ? 'selected' : ''}>${c}</option>`).join('')}</select></td></tr>
         <tr><th>이름·ID</th><td><input class="fi" data-q value="${esc(s.q)}" placeholder="이름 또는 ID (비우면 전체)" style="width:200px"> <span class="fin-lbl">비고</span> <input class="fi" data-memo value="${esc(s.memo)}" style="width:180px"></td>
           <th>보기</th><td><select class="fi" data-group>${GROUPS.map(([k, l]) => `<option value="${k}" ${k === s.group ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>
+        <tr data-sortrow><th>정렬</th><td colspan="3"><span class="fin-sortbar">${s.sort.map((x, i) => `<span class="fin-sortone"><b>${i + 1}</b><select class="fi" data-sk="${i}">${(i ? [['', '(없음)']] : []).concat(SORT_KEYS).map(([k, l]) => `<option value="${k}" ${k === x[0] ? 'selected' : ''}>${l}</option>`).join('')}</select><select class="fi" data-sd="${i}"><option value="asc" ${x[1] === 'asc' ? 'selected' : ''}>▲</option><option value="desc" ${x[1] === 'desc' ? 'selected' : ''}>▼</option></select></span>`).join('')}</span>
+          <span class="fin-hint">▲ 작은 것·ㄱ부터, ▼ 큰 것·최근부터. 1번이 같으면 2번, 그다음 3번으로 정렬합니다</span></td></tr>
       </table>
       <div class="fin-actions"><button class="fb fb-red" data-go2>검색</button> <button class="fb fb-green" data-xls>엑셀실행</button> <button class="fb fb-gray" data-csv>CSV</button> <button class="fb fb-gray" data-print>인쇄</button> <b data-count></b></div>
       <div data-out></div>${footer()}`;
@@ -954,6 +984,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         (!qs || (() => { const w = whoOf(e); return qd && qd === qs ? w.id === qd : norm(w.name).includes(qs); })()));
       const total = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
       el('[data-count]').textContent = `검색결과 (${list.length}건, 합계 : ${won(total)})`;
+      el('[data-sortrow]').hidden = s.group !== 'list';
+      if (s.group === 'list') sortEntries(list, s.sort, y);
       const groupBy = (keyFn, labelFn) => {
         const mp = new Map();
         list.forEach(e => { const k = keyFn(e); const g = mp.get(k) || { k, n: 0, sum: 0, e }; g.n++; g.sum += Number(e.amount) || 0; mp.set(k, g); });
@@ -961,7 +993,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       };
       if (s.group === 'list') {
         table = { head: [{ t: 'No.' }, { t: '회계년도' }, { t: '주' }, { t: '날짜' }, { t: 'CODE' }, { t: '항 목' }, { t: 'ID' }, { t: '이 름' }, { t: '금 액', num: true }, { t: '배우자' }, { t: '입금구분' }, { t: '비 고' }],
-          rows: list.map((e, i) => { const w = whoOf(e); return [list.length - i, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || y, e.code) || e.itemName, w.id, w.name, e.amount, spouseName(e), e.channel, e.memo || '']; }) };
+          rows: list.map((e, i) => { const w = whoOf(e); return [i + 1, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || y, e.code) || e.itemName, w.id, w.name, e.amount, spouseName(e), e.channel, e.memo || '']; }) };
       } else {
         let gs = [];
         if (s.group === 'item') gs = groupBy(e => e.code, g => [g.k, itemPath(y, g.k) || g.e.itemName]).sort((a, b) => a.k.localeCompare(b.k));
@@ -988,6 +1020,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     el('[data-go2]').addEventListener('click', run);
     el('[data-q]').addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
     el('[data-group]').addEventListener('change', () => { s.group = el('[data-group]').value; if (s.searched) draw(); });
+    $$('[data-sk], [data-sd]', m).forEach(x => x.addEventListener('change', () => {
+      s.sort = s.sort.map((_, i) => [el(`[data-sk="${i}"]`).value, el(`[data-sd="${i}"]`).value]);
+      ls.set('gj_fin_sort', s.sort);
+      if (s.searched) draw();
+    }));
     bindPeriod(m, ([a, b]) => { el('[data-from]').value = compact(a); el('[data-to]').value = compact(b); run(); });
     const fname = () => `수입검색_${bookName(st.book)}_${compact(s.from)}-${compact(s.to)}`;
     el('[data-xls]').addEventListener('click', () => downloadXls(fname(), table.head, table.rows, `${bookName(st.book)} 수입검색 · 기간 : ${compact(s.from)}~${compact(s.to)}`));
@@ -2818,6 +2855,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <h3 id="g-search">5. 수입 찾아보기 — <small>6.수입검색</small></h3>
         <ul><li>기간·수입항목·입금구분·이름(ID)으로 찾습니다. 비워 두면 전체입니다.</li>
           <li><b>보기</b>에서 항목별·사람별·주별·달별·입금구분별 합계로 묶어 볼 수 있습니다.</li>
+          <li><b>정렬</b>: 목록 보기일 때 1·2·3번 기준을 고릅니다(날짜·코드·이름·금액·항목·입력순, ▲/▼). 고르는 즉시 표 순서가 바뀌고, 다음에도 기억합니다. 주보에 옮길 때는 <b>1 항목 ▲ · 2 이름 ▲</b>처럼 두면 항목별로 ㄱㄴㄷ 순서가 됩니다. 인쇄·엑셀도 이 순서로 나옵니다.</li>
           <li>[엑셀실행]·[CSV]로 내려받고, [인쇄]로 뽑습니다.</li>
           <li><b>휴대폰</b>에서는 찾는 조건이 ‘이름표 | 칸’ 모양으로 정리되고, 결과 표는 <b>날짜·항목·이름·금액</b> 같은 기본 칸만 보입니다. 나머지 칸은 표 위 <b>☐ 자세히 보기</b>를 체크하면 나옵니다.</li></ul>
 
