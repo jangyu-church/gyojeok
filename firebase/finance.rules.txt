@@ -76,4 +76,9 @@
       match /receipts/{no} { allow read, create: if isFinance(); allow update: if isFinanceManager(); allow delete: if false; }
       match /log/{id}      { allow read: if isFinanceManager(); allow create: if isFinance(); allow update, delete: if false; }
       match /donors/{no}   { allow read, create, update: if isFinance(); allow delete: if false; }
+      // 지출 증빙서류(영수증 사진·파일): 올리기·보기만. 고치기·지우기는 막음 (기록에서 빼면 목록에서만 빠짐)
+      match /attach/{id}   { allow read: if isFinance();
+                             allow create: if isFinance() && request.resource.data.createdBy == finMe()
+                               && request.resource.data.data is string && request.resource.data.data.size() <= 900000;
+                             allow update, delete: if false; }
     }

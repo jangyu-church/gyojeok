@@ -246,6 +246,91 @@
     }
   }
 
+  /* ---------- 증빙서류 (지출 영수증 사진·파일) ----------
+   * finance/{회계}/attach/{ID} 에 파일 하나씩 (data = base64). 지출 기록에는 files:[{id,name,type,size}] 만 둠.
+   * 사진은 긴 변 1600px JPEG 로 줄여 500KB 안쪽, 그 밖의 파일은 512KB 이하 (옛 프로그램과 같은 기준)
+   */
+  const ATT_MAX = 4, ATT_FILE_MAX = 512 * 1024, ATT_IMG_MAX = 500 * 1024;
+  const ATT_EXT = ['jpg', 'jpeg', 'gif', 'png', 'webp', 'heic', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'hwp', 'hwpx', 'pdf', 'zip'];
+  const ATT_ACCEPT = 'image/*,' + ATT_EXT.map(x => '.' + x).join(',');
+  const kb = n => n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB';
+  const b64Size = b => Math.floor(b.length * 3 / 4);
+  const fileB64 = f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(new Error('파일을 읽지 못했습니다')); fr.readAsDataURL(f); });
+  // 사진 → 줄인 JPEG (못 읽는 사진이면 null)
+  function shrinkImage(f) {
+    return new Promise(res => {
+      const url = URL.createObjectURL(f), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        let q = 0.85, out = c.toDataURL('image/jpeg', q);
+        while (b64Size(out.split(',')[1]) > ATT_IMG_MAX && q > 0.35) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+        if (b64Size(out.split(',')[1]) > ATT_IMG_MAX) {             // 그래도 크면 크기를 더 줄임
+          const c2 = document.createElement('canvas'); c2.width = Math.round(c.width * 0.7); c2.height = Math.round(c.height * 0.7);
+          c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); out = c2.toDataURL('image/jpeg', 0.6);
+        }
+        res(out.split(',')[1]);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); res(null); };
+      img.src = url;
+    });
+  }
+  // 고른 파일 → 저장할 모양 { name, type, size, data } (안 되면 오류)
+  async function prepAttach(f) {
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    if (/^image\//.test(f.type) || ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic'].includes(ext)) {
+      const data = await shrinkImage(f);
+      if (data) return { name: f.name.replace(/\.[^.]+$/, '') + '.jpg', type: 'image/jpeg', size: b64Size(data), data };
+    }
+    if (!ATT_EXT.includes(ext)) throw new Error(`${f.name}: 이 종류의 파일은 넣을 수 없습니다 (사진, pdf, 한글, 워드, 엑셀, 파워포인트, zip)`);
+    if (f.size > ATT_FILE_MAX) throw new Error(`${f.name}: 파일이 ${kb(f.size)}입니다. 512KB 이하만 넣을 수 있습니다 (사진은 자동으로 줄여 줌)`);
+    return { name: f.name, type: f.type || 'application/octet-stream', size: f.size, data: await fileB64(f) };
+  }
+  async function uploadAttach(book, entryId, a) {
+    const { F, db } = await fs();
+    const id = newId('A');
+    try {
+      await F.setDoc(F.doc(db, 'finance', book, 'attach', id), { entryId, name: a.name, type: a.type, size: a.size, data: a.data, createdAt: nowIso(), createdBy: FS.email });
+    } catch (e) {
+      throw new Error(denied(e) ? '증빙서류를 저장할 권한이 없습니다. (보안 규칙에 attach 묶음이 아직 없습니다. 담임목사님께 말씀해 주세요)' : '증빙서류를 올리지 못했습니다: ' + e.message);
+    }
+    return { id, name: a.name, type: a.type, size: a.size };
+  }
+  async function openAttach(book, meta) {
+    const { F, db } = await fs();
+    const d = await F.getDoc(F.doc(db, 'finance', book, 'attach', meta.id));
+    if (!d.exists()) throw new Error('증빙서류를 찾지 못했습니다');
+    const v = d.data(), bin = atob(v.data), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([u8], { type: v.type || 'application/octet-stream' }));
+  }
+  // 증빙서류 보기 창
+  function showAttach(book, e) {
+    const box = document.createElement('div');
+    box.className = 'fin-modal';
+    box.innerHTML = `<div class="fin-modal-in fin-attview">
+      <h3>증빙서류 <span class="fin-muted">${esc(compact(e.date))} · ${esc(e.payee || e.itemName || '')} · ${won(e.amount)}원</span></h3>
+      <div data-alist>${(e.files || []).map((f, i) => `<div class="fin-attitem" data-ai="${i}"><div class="fin-attname">${/^image\//.test(f.type) ? '🖼' : '📄'} ${esc(f.name)} <span class="fin-muted">${kb(f.size || 0)}</span></div><div class="fin-attbody">불러오는 중…</div></div>`).join('')}</div>
+      <div class="fin-actions"><button class="fb fb-gray" data-close>닫기</button></div></div>`;
+    (document.querySelector(".fin") || document.body).appendChild(box);
+    const urls = [];
+    const close = () => { urls.forEach(u => URL.revokeObjectURL(u)); box.remove(); };
+    $('[data-close]', box).addEventListener('click', close);
+    box.addEventListener('click', ev => { if (ev.target === box) close(); });
+    (e.files || []).forEach(async (f, i) => {
+      const body = $(`[data-ai="${i}"] .fin-attbody`, box);
+      try {
+        const url = await openAttach(book, f); urls.push(url);
+        body.innerHTML = /^image\//.test(f.type)
+          ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(f.name)}"></a>`
+          : `<a class="fb fb-blue" href="${url}" target="_blank" rel="noopener">열기</a> <a class="fb fb-gray" href="${url}" download="${esc(f.name)}">내려받기</a>`;
+      } catch (x) { body.innerHTML = `<span class="fin-bad">${esc(x.message)}</span>`; }
+    });
+  }
+
   /* ====================== 화면 틀 ====================== */
   function shell() {
     document.body.classList.add('fin-mode');
@@ -308,7 +393,7 @@
     if (t.dataset.slim) return;
     t.dataset.slim = '1';
     const ths = [...t.querySelectorAll('thead th')], hs = ths.map(th => th.dataset.keep ? '#' + th.textContent.trim() : th.textContent.trim());
-    const kind = h => h[0] === '#' ? 'c-txt' : XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : h === '건수' ? 'c-cnt' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
+    const kind = h => h[0] === '#' ? 'c-txt' : XCOLS.has(h) ? 'fx' : h === '날짜' ? 'c-date' : h === '건수' ? 'c-cnt' : NUMCOLS.has(h) ? 'c-num' : /^(수 ?정|삭 ?제|증빙)$/.test(h) ? 'c-ico' : ITEMCOLS.has(h) ? 'c-item' : 'c-txt';
     const tops = topNames();
     t.querySelectorAll('tr').forEach(tr => [...tr.children].forEach((c, i) => {
       if (i >= hs.length) return;
@@ -720,7 +805,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       ${Array.from({ length: N }, (_, i) => `<tr data-row="${i}"><td>${i + 1}</td><td><input class="fi" data-q></td><td class="left" data-found></td><td><input class="fi fi-amt" data-a></td><td><input class="fi" data-memo></td></tr>`).join('')}
       </tbody></table>
       <div class="fin-actions"><button class="fb fb-save" data-ok>모두 저장</button> <button class="fb fb-gray" data-close>닫기</button> <b data-sum></b></div></div>`;
-    document.body.appendChild(box);
+    (document.querySelector(".fin") || document.body).appendChild(box);
     const rows = $$('[data-row]', box).map(tr => ({ tr, who: null, name: '' }));
     const sum = () => { const t = rows.reduce((s, x) => s + (Number(digits($('[data-a]', x.tr).value)) || 0), 0); $('[data-sum]', box).textContent = `합계 ${won(t)}원`; };
     rows.forEach(x => {
@@ -775,7 +860,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <div class="fin-actions"><input type="file" accept=".xls,.xlsx,.csv" data-file> <button class="fb fb-gray" data-sample>보기 파일 내려받기</button></div>
       <div data-prev></div>
       <div class="fin-actions"><button class="fb fb-save" data-ok disabled>저장</button> <button class="fb fb-gray" data-close>닫기</button></div></div>`;
-    document.body.appendChild(box);
+    (document.querySelector(".fin") || document.body).appendChild(box);
     const close = () => box.remove();
     $('[data-close]', box).addEventListener('click', close);
     $('[data-sample]', box).addEventListener('click', () => downloadXls('엑셀일괄입력_보기', ['날짜', '코드', 'ID', '이름', '금액', '입금구분', '비고'].map(t => ({ t })), [[compact(today()), '100020', '', '홍길동', '10000', '오프라인', '']]));
@@ -1481,6 +1566,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           <th>금 액</th><td><input class="fi fi-amt" data-amt value="${esc(r.amount)}"> <input class="fi fi-gray fi-amt2" data-amt2 readonly tabindex="-1">
             ${[1, 1000, 10000].map(u => `<label class="fin-chk fin-unit"><input type="radio" name="unit" value="${u}" ${r.unit === u ? 'checked' : ''}>${unitTxt(u)}</label>`).join('')}</td></tr>
         <tr><th>비 고</th><td colspan="3"><input class="fi" data-memo style="width:100%;max-width:520px" value="${esc(r.memo)}"></td></tr>
+        <tr><th>증빙서류</th><td colspan="3"><label class="fb fb-gray fin-filebtn">📎 영수증 사진·파일 추가<input type="file" multiple accept="${ATT_ACCEPT}" data-files></label>
+          <span class="fin-hint">최대 ${ATT_MAX}개 · 사진은 자동으로 줄여 저장 · 그 밖의 파일(pdf·한글·엑셀 등)은 512KB 이하</span>
+          <div class="fin-files" data-flist></div></td></tr>
         <tr><td colspan="4" class="fin-keeps">
           <label class="fin-chk"><input type="checkbox" data-keep="keepMemo" ${r.keepMemo ? 'checked' : ''}><b>비고 입력값 유지</b></label>
           <label class="fin-chk"><input type="checkbox" data-keep="keepAmount" ${r.keepAmount ? 'checked' : ''}><b>금액 입력값 유지</b></label>
@@ -1528,6 +1616,28 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     el('[data-memo]').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
     $$('[data-keep]', m).forEach(x => x.addEventListener('change', () => { r[x.dataset.keep] = x.checked; }));
     el('[data-live]').addEventListener('change', e => { r.live = e.target.checked; });
+    // 증빙서류: r.files = [{ id?(이미 올린 것), name, type, size, data?(새로 고른 것) }]
+    if (!r.files) r.files = [];
+    const drawFiles = () => {
+      el('[data-flist]').innerHTML = r.files.map((f, i) => `<span class="fin-filechip">${/^image\//.test(f.type) ? '🖼' : '📄'} <a href="#" data-fview="${i}">${esc(f.name)}</a> <small>${kb(f.size || 0)}${f.id ? '' : ' · 새 파일'}</small> <button type="button" class="fin-ico del" data-frm="${i}" title="빼기">✖</button></span>`).join('');
+      $$('[data-frm]', m).forEach(b => b.addEventListener('click', () => { r.files.splice(Number(b.dataset.frm), 1); drawFiles(); }));
+      $$('[data-fview]', m).forEach(a => a.addEventListener('click', async ev => {
+        ev.preventDefault();
+        const f = r.files[Number(a.dataset.fview)];
+        if (f.id) return showAttach(st.book, { ...(r.editing || {}), files: [f] });
+        const bin = atob(f.data), u8 = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+        window.open(URL.createObjectURL(new Blob([u8], { type: f.type })), '_blank');
+      }));
+    };
+    drawFiles();
+    el('[data-files]').addEventListener('change', async ev => {
+      const picked = Array.from(ev.target.files || []); ev.target.value = '';
+      if (!picked.length) return;
+      if (r.files.length + picked.length > ATT_MAX) return toast(`증빙서류는 한 건에 ${ATT_MAX}개까지입니다`);
+      busy(true);
+      try { for (const f of picked) r.files.push(await prepAttach(f)); }
+      catch (x) { toast(x.message); } finally { busy(false); drawFiles(); }
+    });
 
     const save = async () => {
       onDate();
@@ -1541,10 +1651,15 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       busy(true);
       try {
         const before = r.editing;
+        const entryId = before ? before.id : newId('E');
+        const files = [];
+        for (const f of r.files) files.push(f.id ? { id: f.id, name: f.name, type: f.type, size: f.size } : await uploadAttach(st.book, entryId, f));
+        e.files = files;
+        if (!before) e.id = entryId;
         const saved = await saveEntry(st.book, before ? { ...before, ...e } : e, before);
-        r.last = `${compact(saved.date)} ${it.name} ${saved.payee || ''} ${won(saved.amount)}`;
+        r.last = `${compact(saved.date)} ${it.name} ${saved.payee || ''} ${won(saved.amount)}${files.length ? ` 📎${files.length}` : ''}`;
         toast(before ? '고쳤습니다' : '저장했습니다');
-        r.editing = null;
+        r.editing = null; r.files = [];
         if (!r.keepMemo) r.memo = '';
         if (!r.keepAmount) r.amount = '';
         if (!r.keepPayee) r.payee = '';
@@ -1554,9 +1669,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       } catch (x) { toast(x.message); } finally { busy(false); }
     };
     el('[data-save]').addEventListener('click', save);
-    el('[data-cancel]')?.addEventListener('click', () => { r.editing = null; r.payee = ''; r.amount = ''; r.memo = ''; viewExpense(m); });
+    el('[data-cancel]')?.addEventListener('click', () => { r.editing = null; r.payee = ''; r.amount = ''; r.memo = ''; r.files = []; viewExpense(m); });
 
-    const HEAD = [{ t: 'No.' }, { t: '회계년도' }, { t: '주' }, { t: '날짜' }, { t: 'CODE' }, { t: '항 목' }, { t: '지급처' }, { t: '금 액', num: true }, { t: '지급구분' }, { t: '비 고' }];
+    const HEAD = [{ t: 'No.' }, { t: '회계년도' }, { t: '주' }, { t: '날짜' }, { t: 'CODE' }, { t: '항 목' }, { t: '지급처' }, { t: '금 액', num: true }, { t: '지급구분' }, { t: '비 고' }, { t: '증빙' }];
     let table = { head: HEAD, rows: [] };
     const filtered = () => {
       const codes = r.fcode ? new Set(codesUnder(curYr(), r.fcode)) : null;
@@ -1568,9 +1683,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       const total = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
       el('[data-count]').textContent = `검색결과 (${list.length}건, 합계 : ${won(total)})`;
       if (r.group === 'list') {
-        table = { head: HEAD, rows: list.map((e, i) => [list.length - i, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || curYr(), e.code) || e.itemName, e.payee || '', e.amount, e.channel || '', e.memo || '']) };
+        table = { head: HEAD, rows: list.map((e, i) => [list.length - i, e.fy, e.week, compact(e.date), e.code, itemPath(st.years[st.book + '/' + e.fy] || curYr(), e.code) || e.itemName, e.payee || '', e.amount, e.channel || '', e.memo || '', (e.files || []).length || '']) };
         el('[data-list]').innerHTML = list.length ? `<table class="fin-list fin-entries"><thead><tr>${HEAD.map(h => `<th>${h.t}</th>`).join('')}<th>수 정</th><th>삭 제</th></tr></thead><tbody>
-          ${table.rows.map((row, i) => `<tr class="${r.editing && r.editing.id === list[i].id ? 'editing' : ''}">${row.map((v, j) => `<td class="${j === 7 ? 'num' : j === 5 || j === 6 || j === 9 ? 'left' : ''}">${esc(j === 7 ? won(v) : v)}</td>`).join('')}
+          ${table.rows.map((row, i) => `<tr class="${r.editing && r.editing.id === list[i].id ? 'editing' : ''}">${row.map((v, j) => j === 10 ? `<td>${v ? `<button class="fin-ico att" data-att="${i}" title="증빙서류 ${v}개 보기">📎${v > 1 ? `<small>${v}</small>` : ''}</button>` : ''}</td>` : `<td class="${j === 7 ? 'num' : j === 5 || j === 6 || j === 9 ? 'left' : ''}">${esc(j === 7 ? won(v) : v)}</td>`).join('')}
             <td><button class="fin-ico ok" data-edit="${i}" title="수정">✔</button></td><td><button class="fin-ico del" data-del="${i}" title="삭제">✖</button></td></tr>`).join('')}</tbody></table>`
           : '<div class="fin-panel"><b>검색된 지출기록이 없습니다.</b></div>';
       } else {
@@ -1588,9 +1703,10 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       }
       $$('[data-edit]', m).forEach(b => b.addEventListener('click', () => {
         const e = filtered()[Number(b.dataset.edit)];
-        Object.assign(r, { editing: e, date: e.date, week: e.week, fy: e.fy, code: e.code, channel: e.channel || '계좌이체', payee: e.payee || '', unit: 1, amount: won(e.amount), memo: e.memo || '' });
+        Object.assign(r, { editing: e, date: e.date, week: e.week, fy: e.fy, code: e.code, channel: e.channel || '계좌이체', payee: e.payee || '', unit: 1, amount: won(e.amount), memo: e.memo || '', files: (e.files || []).map(f => ({ ...f })) });
         viewExpense(m).then(() => window.scrollTo(0, 0));
       }));
+      $$('[data-att]', m).forEach(b => b.addEventListener('click', () => showAttach(st.book, filtered()[Number(b.dataset.att)])));
       $$('[data-del]', m).forEach(b => b.addEventListener('click', async () => {
         const e = filtered()[Number(b.dataset.del)];
         if (!confirm(`${compact(e.date)} ${e.itemName} ${e.payee || ''} ${won(e.amount)}원 지출 기록을 삭제할까요?`)) return;
@@ -1629,7 +1745,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <div class="fin-actions"><input type="file" accept=".xls,.xlsx,.csv" data-file> <button class="fb fb-gray" data-sample>보기 파일 내려받기</button></div>
       <div data-prev></div>
       <div class="fin-actions"><button class="fb fb-save" data-ok disabled>저장</button> <button class="fb fb-gray" data-close>닫기</button></div></div>`;
-    document.body.appendChild(box);
+    (document.querySelector(".fin") || document.body).appendChild(box);
     const close = () => box.remove();
     $('[data-close]', box).addEventListener('click', close);
     $('[data-sample]', box).addEventListener('click', () => downloadXls('지출일괄입력_보기', ['날짜', '코드', '지급처', '금액', '지급구분', '비고'].map(t => ({ t })), [[compact(today()), '200490', '한국전력', '150000', '자동이체', '11월분']]));
@@ -2005,7 +2121,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       </table>
       <div class="fin-hint">단체 정보는 [결재란설정] 화면의 ‘기부금 영수증 단체 정보’에 한 번 넣어 두면 자동으로 채워집니다.</div>
       <div class="fin-actions"><button class="fb fb-dark fb-big" data-go3>발급하고 인쇄</button> <button class="fb fb-gray" data-close>닫기</button></div></div>`;
-    document.body.appendChild(box);
+    (document.querySelector(".fin") || document.body).appendChild(box);
     const close = () => box.remove();
     $('[data-close]', box).addEventListener('click', close);
     $('[data-go3]', box).addEventListener('click', async () => {
@@ -2581,6 +2697,9 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
         <h3 id="g-out">6. 지출 입력하기 — <small>7.지출기록 및 검색</small></h3>
         <ol><li>날짜를 넣습니다. 지출은 <b>‘주’를 직접 고릅니다.</b></li>
           <li>지출항목, 지급구분(계좌이체·현금·카드·자동이체), 지급처, 금액, 비고를 넣고 <b>💾 저장</b>.</li>
+          <li><b>증빙서류</b>: [📎 영수증 사진·파일 추가]로 영수증 사진이나 파일을 <b>한 건에 4개까지</b> 붙입니다. 휴대폰에서는 바로 사진을 찍어 붙일 수 있습니다.
+            사진은 자동으로 줄여 저장하고, pdf·한글·엑셀 같은 파일은 512KB 이하만 됩니다. 붙인 기록은 목록에 <b>📎</b>가 보이고, 누르면 볼 수 있습니다.
+            이미 저장한 기록에 붙이려면 ✔(수정)을 눌러 추가한 뒤 [수정 저장]합니다.</li>
           <li>고치기·지우기와 엑셀일괄입력은 수입과 같습니다.</li></ol>
         <p class="fin-gtip">아래 목록의 <b>조회 조건</b>(기간·항목·지급구분)도 휴대폰에서는 ‘이름표 | 칸’ 모양으로 정리됩니다. 목록은 날짜·항목·지급처·금액만 보이고, 지급구분·비고 등은 <b>☐ 자세히 보기</b>로 봅니다.</p>
 

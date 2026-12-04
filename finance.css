@@ -489,3 +489,29 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 
 /* 보안 점검 표: 휴대폰에서도 화면 폭에 꽉 차게 */
 @media (max-width: 820px) { .fin-list.fin-sec { display: table; width: 100%; } .fin-sec td:last-child { white-space: nowrap; } }
+
+/* 증빙서류 */
+.fin-filebtn { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.fin-filebtn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+.fin-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.fin-files:empty { display: none; }
+.fin-filechip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 1px solid var(--fin-line); background: #fafafa; padding: 3px 4px 3px 8px; font-size: 13px; }
+.fin-filechip a { color: var(--fin-ink); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-filechip small { color: #777; white-space: nowrap; }
+.fin-ico.att { font-size: 15px; line-height: 1; background: none; border: 0; cursor: pointer; padding: 2px; white-space: nowrap; }
+.fin-ico.att small { font-size: 11px; font-weight: 700; color: var(--fin-ink); }
+.fin-attview .fin-attitem { border-top: 1px solid var(--fin-line); padding: 10px 0; }
+.fin-attview .fin-attname { font-weight: 700; margin-bottom: 6px; word-break: break-all; }
+.fin-attview img { max-width: 100%; max-height: 70vh; border: 1px solid var(--fin-line); display: block; }
+@media (max-width: 640px) {
+  .fin-filebtn { width: 100%; justify-content: center; padding: 11px 0 !important; font-size: 15px; }
+  .fin-rec .fin-filebtn + .fin-hint { display: block; flex-basis: 100%; font-size: 12px; }
+  .fin-filechip { width: 100%; }
+  .fin-filechip a { flex: 1; max-width: none; }
+  .fin-modal { padding: 12px 8px; }
+  .fin-attview { padding: 12px; }
+}
+.fin-attview .fin-attbody { display: flex; gap: 8px; flex-wrap: wrap; }
+.fin-attview .fin-attbody a.fb { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; padding: 10px 18px; font-size: 14px; text-decoration: none; }
+.fin-attview .fin-attbody a.fb-blue { background: var(--fin-blue) !important; color: #fff !important; }
+.fin-attview .fin-attbody a.fb-gray { background: #eee !important; color: #333 !important; border: 1px solid #ccc; }
