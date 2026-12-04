@@ -537,3 +537,14 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
   .fin-agg .ag-long { display: none; }
   .fin-agg .ag-short { display: inline; }
 }
+
+/* 결산 금액 → 내역 */
+.fin-rep td.fin-dk { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.fin-rep td.fin-dk:hover { background: #fff6c8 !important; }
+.fin-drill { width: min(640px, 100%); box-sizing: border-box; max-width: calc(100vw - 16px); }
+.fin-drillsum { margin: 0 0 8px; }
+.fin-drilltab { width: 100%; }
+.fin-drilltab th, .fin-drilltab td { padding: 4px 8px; white-space: nowrap; }
+.fin-drilltab td.left { white-space: normal; min-width: 140px; }
+.fin-drilltab tr.fin-dup td { background: #ffe3e3; }
+.fin-drilltab tfoot td { font-weight: 700; background: var(--fin-th); }

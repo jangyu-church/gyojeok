@@ -1046,7 +1046,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       });
       const tops = rows.filter(r => r.level === 0);
       const sub = ['B', 'P', 'C', 'T'].reduce((o, k) => { o[k] = tops.reduce((s2, r) => s2 + r[k], 0); return o; }, {});
-      return { rows, sub };
+      return { rows, sub, kind, items };
     };
     const inc = side('in'), exp = side('out');
     const carryIn = Number(yr.carryIn) || 0;                                     // 그해 처음 넘어온 돈
@@ -1060,7 +1060,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     exp.rows.push(special('999901', '지출부총계', exp.sub.B, exp.sub.P, exp.sub.C, exp.sub.T, 'out'));
     exp.rows.push({ ...special('999902', '차기이월', 0, null, endBal, nowBal, 'out'), rate: '0%', diff: -nowBal });
     exp.rows.push(special('999903', '총액', exp.sub.B, null, exp.sub.C + endBal, exp.sub.T + nowBal, 'out'));
-    return { fy, from, to, inc, exp, count: list.length, ok: inc.rows[inc.rows.length - 1].T === exp.rows[exp.rows.length - 1].T };
+    return { fy, from, to, prevEnd, fyStart, list, inc, exp, count: list.length, ok: inc.rows[inc.rows.length - 1].T === exp.rows[exp.rows.length - 1].T };
   }
   const signLabels = () => (Array.isArray(st.settings.sign) && st.settings.sign.length ? st.settings.sign : SIGN_DEFAULT);
   const signBox = () => `<div id='signBox' align='right' class="fin-sign"><table border='1'><tr height='22' align='center'>${signLabels().map(l => `<td width='70'>${esc(l)}</td>`).join('')}</tr><tr height='80' align='center'>${signLabels().map(() => '<td></td>').join('')}</tr></table></div>`;
@@ -1068,9 +1068,10 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
   // 화면 · 인쇄 · 엑셀이 모두 이 한 가지 모양을 씀
   function reportHtml(R, { forExcel = false, screen = false } = {}) {
     const n = v => v === null || v === undefined ? '' : won(v);
-    const numTd = (v, c) => `<td class="${c}" align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
+    const numTd = (v, c, dk) => `<td class="${c}${dk && v ? ' fin-dk' : ''}"${dk && v ? ` data-dk="${dk}" title="누르면 내역을 봅니다"` : ''} align="right" style="mso-number-format:\#\,0;text-align:right;">${n(v)}</td>`;
     // 휴대폰: 처음부터 본 결산이면 '예산·결산누계·달성률', 기간만 본 결산이면 '기간결산·결산누계·달성률'
     const fromStart = R.from === fyRange(R.fy)[0];
+    const dk = (side, r, col) => screen && !r.special && side.kind ? `${side.kind}|${r.code}|${col}` : '';
     const name = r => screen ? `<td class="rn fin-lv" style="--lv:${r.level};text-align:left;white-space:nowrap;">${esc(r.name)}</td>`
       : `<td style="padding-left:5px;text-align:left;white-space:nowrap;">&nbsp;&nbsp;${'　　'.repeat(r.level)}${esc(r.name)}</td>`;
     const table = (side, rateLabel) => `<table width='100%' border='1' cellpadding='0' cellspacing='0' class="fin-rep${screen ? ` rep-slim ${fromStart ? 'rs-year' : 'rs-period'}` : ''}">
@@ -1078,7 +1079,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       ${side.rows.map(r => `<tr style="height:20px;background-color:${r.special ? BG[0] : BG[Math.min(r.level, 3)]};">
         <td class="cd" style="padding-left:5px;text-align:left;">${esc(r.code)}</td>
         ${name(r)}
-        ${numTd(r.B, 'rb')}${numTd(r.P, 'rp')}${numTd(r.C, 'rc')}${numTd(r.T, 'rt')}<td class="rr" align="right">${esc(r.rate)}</td>${numTd(r.diff, 'rd')}</tr>`).join('')}
+        ${numTd(r.B, 'rb')}${numTd(r.P, 'rp', dk(side, r, 'P'))}${numTd(r.C, 'rc', dk(side, r, 'C'))}${numTd(r.T, 'rt', dk(side, r, 'T'))}<td class="rr" align="right">${esc(r.rate)}</td>${numTd(r.diff, 'rd')}</tr>`).join('')}
     </table>`;
     const bar = screen ? `<label class="fin-slimbar"><input type="checkbox" data-showall ${showAll() ? 'checked' : ''}> 자세히 보기 <small>(이전결산누계·${fromStart ? '기간결산' : '예산'}·차액까지)</small></label>` : '';
     const cap = `<p>회계년도 : ${R.fy}년, 기간 : ${compact(R.from)}~${compact(R.to)}</p>`;
@@ -1086,6 +1087,42 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const body = `${cap}${bar}${signBox()}<p></p>${sub('수입')}${table(R.inc, '달성률')}
       <div class="fin-pagebreak"></div>${forExcel ? '<p></p>' : ''}${signBox()}<p></p>${sub('지출')}${table(R.exp, '집행률')}`;
     return forExcel ? `<meta http-equiv=Content-Type content="text/html; charset=utf-8"><style>td { mso-number-format:\@; } .th{background:#eeeeee;}</style>${body}` : body;
+  }
+  // 결산표 금액을 누르면: 그 항목(아래 항목 포함)의 기록을 날짜 순으로
+  async function showDrill(R, key) {
+    try { await loadPeople(); } catch (x) { /* 이름 없이 보여 줌 */ }
+    const [kind, code, col] = key.split('|');
+    const side = kind === 'in' ? R.inc : R.exp;
+    const items = side.items || [];
+    const i = items.findIndex(it => it.code === code);
+    if (i < 0) return;
+    const codes = new Set([code]);
+    for (let j = i + 1; j < items.length && items[j].level > items[i].level; j++) codes.add(items[j].code);
+    const nameOf = Object.fromEntries(items.map(it => [it.code, it.name]));
+    const [a, b] = col === 'P' ? [R.fyStart, R.prevEnd] : col === 'C' ? [R.from, R.to] : [R.fyStart, R.to];
+    const list = (R.list || []).filter(e => (e.kind || 'in') === kind && codes.has(e.code) && e.date >= a && e.date <= b)
+      .sort((x, y) => x.date.localeCompare(y.date) || (Number(x.amount) || 0) - (Number(y.amount) || 0));
+    const total = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
+    const who = e => kind === 'in' ? whoOf(e).name : (e.payee || '');
+    const sig = e => [e.date, Number(e.amount) || 0, e.code, e.memberId || e.donorId || e.nameText || e.payee || '', e.memo || ''].join('|');
+    const cnt = {}; list.forEach(e => { const k = sig(e); cnt[k] = (cnt[k] || 0) + 1; });
+    const dup = list.filter(e => cnt[sig(e)] > 1).length;
+    const multi = codes.size > 1;
+    const colName = { P: '이전결산누계', C: '기간결산', T: '결산누계' }[col];
+    const box = document.createElement('div');
+    box.className = 'fin-modal';
+    box.innerHTML = `<div class="fin-modal-in fin-drill">
+      <h3>${esc(nameOf[code] || code)} <span class="fin-muted">${colName} · ${compact(a)}~${compact(b)}</span></h3>
+      <p class="fin-drillsum">${list.length}건 · 합계 <b>${won(total)}</b>원${dup ? ` · <span class="fin-bad">같은 날·같은 금액·같은 내용 ${dup}건 (중복인지 확인해 주세요)</span>` : ''}</p>
+      <div class="fin-aggwrap"><table class="fin-list fin-drilltab"><thead><tr><th>번호</th><th>날짜</th><th>금액</th><th>내역</th></tr></thead><tbody>
+      ${list.map((e, n) => { const w = who(e); const t = [multi ? nameOf[e.code] || e.itemName || e.code : '', w, e.memo || ''].filter(Boolean).join(' · ');
+        return `<tr class="${cnt[sig(e)] > 1 ? 'fin-dup' : ''}"><td>${n + 1}</td><td>${compact(e.date)}</td><td class="num">${won(e.amount)}</td><td class="left">${esc(t)}</td></tr>`; }).join('') || '<tr><td colspan="4">기록이 없습니다.</td></tr>'}
+      </tbody><tfoot><tr class="total"><td colspan="2">합계</td><td class="num">${won(total)}</td><td></td></tr></tfoot></table></div>
+      <div class="fin-actions"><button class="fb fb-gray" data-close>닫기</button></div></div>`;
+    (document.querySelector('.fin') || document.body).appendChild(box);
+    const close = () => box.remove();
+    $('[data-close]', box).addEventListener('click', close);
+    box.addEventListener('click', ev => { if (ev.target === box) close(); });
   }
   async function viewReport(m) {
     if (!st.rep) { const fy = fyOf(today()); const [a] = fyRange(fy); st.rep = { fy, from: a, to: today(), R: null }; }
@@ -1116,6 +1153,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     }));
     const draw = () => {
       el('[data-out]').innerHTML = reportHtml(s.R, { screen: true });
+      el('[data-out]').onclick = ev => { const td = ev.target.closest('[data-dk]'); if (td) showDrill(s.R, td.dataset.dk).catch(x => toast(x.message)); };
       el('[data-msg]').innerHTML = s.R.ok ? '' : '<span class="fin-bad">수입 총액과 지출 총액이 맞지 않습니다. 이월 금액을 확인해 주세요.</span>';
     };
     const run = async () => {
@@ -2792,6 +2830,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
             [기간선택]을 누르면 이번 달·지난 달·분기·상반기 같은 기간을 한 번에 고를 수 있습니다.</li>
           <li><b>분개장검색</b>: 날짜 순서로 수입·지출을 한 줄씩 봅니다.</li>
           <li><b>현금출납장</b>: 날짜별 들어온 돈, 나간 돈, 남은 돈(잔액)을 봅니다.</li>
+          <li><b>결산 내역 보기</b>: 기간단위검색(결산)에서 이전결산누계·기간결산·결산누계 금액을 누르면 그 금액을 이루는 기록이 날짜 순으로 나옵니다. 빠진 달, 두 번 들어간 기록을 바로 찾을 수 있고, 같은 날·같은 금액·같은 내용이 두 번 있으면 빨갛게 표시합니다.</li>
           <li><b>월간주별집계표</b>: 달을 고르면 항목마다 1주~5주 합계를 봅니다. 수입 / 지출 / 수입+지출(차액 포함)을 고를 수 있습니다. 주는 입력할 때 적힌 주를 쓰고, 비어 있으면 날짜로 셉니다.</li>
           <li><b>년간월별집계표</b>: 회계연도를 고르면 항목마다 12달 합계를 봅니다. 수입 / 지출을 고를 수 있고, 인쇄는 가로 방향으로 나옵니다.</li>
           <li>모두 [인쇄]와 [엑셀 저장]이 됩니다. 결산서에는 <b>결재란</b>이 함께 나옵니다. (결재란설정에서 칸 이름을 정함)</li></ul>
