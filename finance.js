@@ -1112,7 +1112,7 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
     const box = document.createElement('div');
     box.className = 'fin-modal';
     box.innerHTML = `<div class="fin-modal-in fin-drill">
-      <h3>${esc(nameOf[code] || code)} <span class="fin-muted">${colName} · ${compact(a)}~${compact(b)}</span></h3>
+      <div class="fin-drillhead"><h3>${esc(nameOf[code] || code)} <span class="fin-muted">${colName} · ${compact(a)}~${compact(b)}</span></h3><button class="fb fb-gray fin-x" data-close aria-label="닫기">✕ 닫기</button></div>
       <p class="fin-drillsum">${list.length}건 · 합계 <b>${won(total)}</b>원${dup ? ` · <span class="fin-bad">같은 날·같은 금액·같은 내용 ${dup}건 (중복인지 확인해 주세요)</span>` : ''}</p>
       <div class="fin-aggwrap"><table class="fin-list fin-drilltab"><thead><tr><th>번호</th><th>날짜</th><th>금액</th><th>내역</th></tr></thead><tbody>
       ${list.map((e, n) => { const w = who(e); const t = [multi ? nameOf[e.code] || e.itemName || e.code : '', w, e.memo || ''].filter(Boolean).join(' · ');
@@ -1120,9 +1120,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       </tbody><tfoot><tr class="total"><td colspan="2">합계</td><td class="num">${won(total)}</td><td></td></tr></tfoot></table></div>
       <div class="fin-actions"><button class="fb fb-gray" data-close>닫기</button></div></div>`;
     (document.querySelector('.fin') || document.body).appendChild(box);
-    const close = () => box.remove();
-    $('[data-close]', box).addEventListener('click', close);
+    const esc2 = ev => { if (ev.key === 'Escape') close(); };
+    const close = () => { box.remove(); document.removeEventListener('keydown', esc2); };
+    $$('[data-close]', box).forEach(x => x.addEventListener('click', close));
     box.addEventListener('click', ev => { if (ev.target === box) close(); });
+    document.addEventListener('keydown', esc2);
   }
   async function viewReport(m) {
     if (!st.rep) { const fy = fyOf(today()); const [a] = fyRange(fy); st.rep = { fy, from: a, to: today(), R: null }; }

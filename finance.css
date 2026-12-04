@@ -548,3 +548,7 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 .fin-drilltab td.left { white-space: normal; min-width: 140px; }
 .fin-drilltab tr.fin-dup td { background: #ffe3e3; }
 .fin-drilltab tfoot td { font-weight: 700; background: var(--fin-th); }
+.fin-drillhead { position: sticky; top: -40px; z-index: 2; background: #fff; display: flex; align-items: flex-start; gap: 10px; margin: -18px -20px 6px; padding: 14px 20px 10px; border-bottom: 1px solid var(--fin-line); }
+.fin-drillhead h3 { flex: 1; margin: 0; }
+.fin-drillhead .fin-x { flex: none; white-space: nowrap; }
+@media (max-width: 640px) { .fin-drillhead { top: -12px; margin: -14px -12px 6px; padding: 12px; } }
