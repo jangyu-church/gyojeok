@@ -1940,6 +1940,8 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
       <div class="fin-report" data-out><div class="fin-panel">[검색]을 눌러 주세요.</div></div>${footer()}`;
     const el = x => $(x, m);
     let tables = [], cap = '';
+    // 금액이 클수록 진하게 (그 표에서 가장 큰 칸 기준). 총계 줄 · 합계 칸 · 차액 표는 칠하지 않음
+    const heat = (t, i, j, v) => !t.max || i === t.rows.length - 1 || j === t.rows[i].length - 1 || !(v > 0) ? '' : ` ag-heat" style="--h:${(0.06 + 0.5 * v / t.max).toFixed(3)}`;
     const run = async () => {
       s.fy = Number(el('[data-fy]').value);
       if (mode === 'week') s.mon = Number(el('[data-mon]').value);
@@ -1971,10 +1973,11 @@ ${rows.map(r => `<tr>${r.map((v, i) => cell(head[i].num ? (Number(v) || 0) : v, 
           const ti = tables[0].rows[tables[0].rows.length - 1], to = tables[1].rows[tables[1].rows.length - 1];
           tables.push({ k: 'net', title: '수입 − 지출', head: tables[0].head, rows: [['차액'].concat(ti.slice(1).map((v, i) => v - to[i + 1]))], n: 1 });
         }
+        tables.forEach(t => { t.max = t.k === 'net' ? 0 : Math.max(0, ...t.rows.slice(0, -1).flatMap(r => r.slice(1, -1))); });
         cap = `${bookName(st.book)} ${label} · 회계년도 ${s.fy}${mode === 'week' ? ` · ${s.mon}월` : ''} · ${compact(a)}~${compact(b)}`;
         el('[data-out]').innerHTML = `<p>${esc(cap)}</p>` + tables.map(t => `${tables.length > 1 ? `<h4 class="fin-aggh">${t.title}</h4>` : ''}
           ${t.n || t.k === 'net' ? `<div class="fin-aggwrap"><table class="fin-list fin-agg fin-agg-${mode}"><thead><tr>${t.head.map(h => `<th>${h.t}</th>`).join('')}</tr></thead><tbody>
-          ${t.rows.map((r, i) => `<tr class="${i === t.rows.length - 1 ? 'total' : ''}">${r.map((v, j) => j === 0 ? `<td class="left" title="${esc(v)}"><span class="ag-long">${esc(v)}</span><span class="ag-short">${esc(String(v).split(' ').pop())}</span></td>` : `<td class="num${v < 0 ? ' fin-bad' : v === 0 ? ' ag-zero' : ''}">${won(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+          ${t.rows.map((r, i) => `<tr class="${i === t.rows.length - 1 ? 'total' : ''}">${r.map((v, j) => j === 0 ? `<td class="left" title="${esc(v)}"><span class="ag-long">${esc(v)}</span><span class="ag-short">${esc(String(v).split(' ').pop())}</span></td>` : `<td class="num${v < 0 ? ' fin-bad' : v === 0 ? ' ag-zero' : ''}${heat(t, i, j, v)}">${won(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
           : `<div class="fin-panel">${t.title} 기록이 없습니다.</div>`}`).join('');
       } catch (e) { toast(e.message); } finally { busy(false); }
     };

@@ -552,3 +552,5 @@ body.fin-mode .nav, body.fin-mode .topbar { display: none; }
 .fin-drillhead h3 { flex: 1; margin: 0; }
 .fin-drillhead .fin-x { flex: none; white-space: nowrap; }
 @media (max-width: 640px) { .fin-drillhead { top: -12px; margin: -14px -12px 6px; padding: 12px; } }
+/* 집계표: 금액 크기 → 색 농도 */
+@media (max-width: 640px) { .fin-agg td.ag-heat { background: rgba(37, 99, 235, var(--h, 0)); } }
